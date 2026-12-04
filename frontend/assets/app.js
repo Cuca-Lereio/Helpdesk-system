@@ -7,6 +7,10 @@ const labels = {
   employee:"Funcionário", technician:"Técnico", admin:"Administrador"
 };
 let token = null, user = null, allTickets = [], allUsers = [], selected = null;
+const SYNC_INTERVAL = 5000;
+let busy = 0, polling = false, refreshRevision = 0, detailRevision = 0, detailPending = 0;
+let dashboardSnapshot = null, detailActionsSnapshot = null, historySnapshot = null;
+const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const node = (tag, text, className) => {
   const e = document.createElement(tag);
   if (text !== undefined) e.textContent = text;
@@ -32,6 +36,8 @@ function notify(message, bad=false) {
 }
 function resetSession() {
   token = null; user = null; allTickets = []; allUsers = []; selected = null;
+  refreshRevision++; detailRevision++;
+  dashboardSnapshot = null; detailActionsSnapshot = null; historySnapshot = null;
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
   $("app").hidden = true; $("login-screen").hidden = false;
   $("login-form").reset(); $("user-form").reset(); $("ticket-form").reset(); $("comment-form").reset();
@@ -41,14 +47,17 @@ function resetSession() {
 }
 async function api(path, options={}) {
   const headers = new Headers(options.headers || {});
-  if (token) headers.set("Authorization", "Bearer " + token);
+  const active = token;
+  if (active) headers.set("Authorization", "Bearer " + active);
   if (options.body) headers.set("Content-Type", "application/json");
   const r = await fetch("/api" + path, {...options, headers, cache:"no-store"});
   if (!r.ok) {
-    if (r.status === 401 && token) { resetSession(); $("login-error").textContent = "Sessão encerrada. Entre novamente."; }
+    if (r.status === 401 && active && token === active) { resetSession(); $("login-error").textContent = "Sessão encerrada. Entre novamente."; }
     let d;
     try { d = (await r.json()).detail; } catch { d = null; }
-    throw new Error(typeof d === "string" ? d : r.status === 422 ? "Verifique os campos informados." : "Não foi possível concluir a operação.");
+    const error = new Error(typeof d === "string" ? d : r.status === 422 ? "Verifique os campos informados." : "Não foi possível concluir a operação.");
+    error.status = r.status;
+    throw error;
   }
   if (r.status === 204) return null;
   return r.json();
@@ -63,10 +72,11 @@ function showPage(page) {
 async function withForm(form, fn, errorId) {
   const b = form.querySelector('[type="submit"]');
   b.disabled = true;
+  busy++;
   if (errorId) $(errorId).textContent = "";
   try { await fn(); }
   catch(e) { if(errorId) $(errorId).textContent = e.message; else notify(e.message,true); }
-  finally { b.disabled = false; }
+  finally { busy--; b.disabled = false; }
 }
 $("login-form").addEventListener("submit", e => {
   e.preventDefault();
@@ -133,12 +143,39 @@ function renderUsers(){
     row.append(copy,pill(u.role));list.append(row);
   }
 }
-async function refresh(){
-  const active = token;
+async function refresh({background=false}={}){
+  if (!token || !user) return;
+  const active = token, revision = ++refreshRevision;
   const [tickets,dash,users]=await Promise.all([api("/tickets"),api("/dashboard"),user.role==="admin"?api("/users"):Promise.resolve([])]);
-  if(token!==active) return;
-  allTickets=tickets;allUsers=users;renderTickets();renderDashboard(dash);renderUsers();
+  if(token!==active || revision!==refreshRevision || (background && busy)) return;
+  const ticketsChanged = !same(tickets,allTickets);
+  const usersChanged = !same(users,allUsers);
+  const dashboardChanged = !same(dash,dashboardSnapshot);
+  allTickets=tickets; allUsers=users; dashboardSnapshot=dash;
+  if(ticketsChanged || !document.querySelector("#ticket-list tr")) renderTickets();
+  if(ticketsChanged || dashboardChanged) renderDashboard(dash);
+  if(usersChanged) renderUsers();
 }
+
+async function sync(){
+  if(!token || !user || polling || busy || document.hidden) return;
+  polling = true;
+  const active = token;
+  try {
+    await refresh({background:true});
+    if(token===active && !busy && !detailPending && selected!==null && $("detail-dialog").open){
+      await openDetail(selected,{background:true});
+    }
+  } catch(e) {
+    // A temporary connection failure is retried on the next interval.
+    // api() handles expired sessions independently.
+    console.debug("Sincronização indisponível:", e.message);
+  } finally {
+    polling = false;
+  }
+}
+setInterval(sync,SYNC_INTERVAL);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)void sync();});
 $("ticket-form").addEventListener("submit", e=>{
   e.preventDefault();withForm(e.currentTarget,async()=>{
     const t=await send("/tickets",values($("ticket-form")));
@@ -157,24 +194,66 @@ $("export").addEventListener("click",async()=>{
     const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="chamados.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){notify(e.message,true);}
 });
-async function openDetail(id){
-  const t=await api("/tickets/"+id);selected=t.id;
+$("detail-dialog").addEventListener("close",()=>{
+  if($("detail-dialog").open) return;
+  selected=null; detailRevision++; detailActionsSnapshot=null; historySnapshot=null;
+  $("comment-form").reset();
+});
+
+async function openDetail(id,{background=false}={}){
+  const dialog=$("detail-dialog");
+  if(!token || !user || (background && (!dialog.open || selected!==id))) return;
+  const active=token, revision=++detailRevision;
+  detailPending++;
+  let t;
+  try {
+    t=await api("/tickets/"+id);
+  } catch(e) {
+    if(background && e.status===404 && active===token && revision===detailRevision && selected===id && dialog.open){
+      dialog.close();
+      notify("Este chamado não está mais disponível para você.",true);
+      return;
+    }
+    throw e;
+  } finally {
+    detailPending--;
+  }
+  if(active!==token || revision!==detailRevision || (background && (busy || !dialog.open || selected!==id)))return;
+  const newDetail=!dialog.open || selected!==t.id;
+  if(newDetail){
+    $("comment-form").reset();
+    detailActionsSnapshot=null; historySnapshot=null;
+    $("detail-error").textContent="";
+  }
+  selected=t.id;
   $("detail-title").textContent="#"+t.id+" · "+t.title;
   $("detail-meta").textContent=[labels[t.category],labels[t.priority],labels[t.status],t.requester,t.assignee || "Sem técnico"].join(" · ");
   $("detail-description").textContent=t.description;
-  $("detail-error").textContent="";
-  const actions=$("detail-actions");actions.replaceChildren();
+  const actions=$("detail-actions");
   const canManage=user.role==="admin" || (user.role==="technician"&&t.assignee_id===user.id);
+  const technicians=allUsers.filter(u=>u.role==="technician");
+  const actionState=[t.id,t.status,t.assignee_id,canManage,user.role,technicians.map(u=>[u.id,u.name])];
   const action=async(path,data,method="POST")=>{
-    try{await send("/tickets/"+id+path,data,method);await refresh();await openDetail(id);}
-    catch(e){$("detail-error").textContent=e.message;}
+    busy++;
+    $("detail-error").textContent="";
+    try{
+      await send("/tickets/"+id+path,data,method);
+      await refresh();
+      if(dialog.open && selected===id && token===active) await openDetail(id);
+    } catch(e){if(dialog.open && selected===id) $("detail-error").textContent=e.message;}
+    finally{busy--;}
   };
+  if(!same(actionState,detailActionsSnapshot)){
+  const previousChoice=actions.querySelector("select")?.value;
+  actions.replaceChildren();
+  detailActionsSnapshot=actionState;
   if(t.status==="open" && !t.assignee_id && user.role==="technician"){
     actions.append(button("Assumir chamado",()=>action("/assign",{}),"primary"));
   }
   if(t.status==="open" && !t.assignee_id && user.role==="admin"){
     const sel=node("select");sel.setAttribute("aria-label","Técnico responsável");
-    for(const u of allUsers.filter(u=>u.role==="technician")){const o=node("option",u.name);o.value=u.id;sel.append(o);}
+    for(const u of technicians){const o=node("option",u.name);o.value=u.id;sel.append(o);}
+    if(Array.from(sel.options).some(o=>o.value===previousChoice))sel.value=previousChoice;
     if(sel.options.length)actions.append(sel,button("Atribuir",()=>action("/assign",{technician_id:Number(sel.value)}),"primary"));
     else actions.append(node("p","Cadastre um técnico para atribuir o chamado.","muted"));
   }
@@ -182,18 +261,29 @@ async function openDetail(id){
     const transitions={in_progress:["resolved"],resolved:["closed","in_progress"]};
     for(const s of transitions[t.status] || []) actions.append(button(labels[s],()=>action("/status",{status:s},"PATCH")));
   }
-  const history=$("history");history.replaceChildren();
+  }
+  const history=$("history");
+  if(!same(t.history,historySnapshot)){
+  const oldScroll=dialog.scrollTop;
+  history.replaceChildren();
   for(const h of t.history){
     const article=node("article"),date=new Date(h.created_at);
     article.append(node("strong",h.author),node("p",h.message),node("small",date.toLocaleString("pt-BR")));
     history.append(article);
   }
+  historySnapshot=t.history;
+  if(!newDetail)dialog.scrollTop=oldScroll;
+  }
   $("comment-form").hidden=t.status==="closed" || !(canManage||t.requester_id===user.id);
-  $("comment-form").reset();
-  if(!$("detail-dialog").open)$("detail-dialog").showModal();
+  if(!dialog.open)dialog.showModal();
 }
 $("comment-form").addEventListener("submit",e=>{
   e.preventDefault();withForm(e.currentTarget,async()=>{
-    const id=selected;await send("/tickets/"+id+"/comments",values($("comment-form")));await refresh();await openDetail(id);
+    const id=selected, active=token, form=$("comment-form");
+    const message=values(form);
+    await send("/tickets/"+id+"/comments",message);
+    if(token===active && selected===id && values(form).message===message.message)form.reset();
+    await refresh();
+    if(token===active && selected===id && $("detail-dialog").open)await openDetail(id);
   },"detail-error");
 });
