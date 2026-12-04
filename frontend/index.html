@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
   <title>HelpDesk | Central de suporte</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=0.2.7">
-  <script src="/assets/app.js?v=0.2.7" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=0.2.8">
+  <script src="/assets/app.js?v=0.2.8" defer></script>
 </head>
 <body>
   <main id="login-screen" class="login-screen">
@@ -34,7 +34,7 @@
         <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
         <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.2.7</small></div>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.2.8</small></div>
     </aside>
     <main class="workspace">
       <header class="topbar">
@@ -71,14 +71,14 @@
     </main>
   </div>
   <dialog id="new-dialog" class="modal-shell" aria-labelledby="new-title">
-    <button class="detail-close close-dialog" type="button" aria-label="Fechar novo chamado" title="Fechar janela"><span aria-hidden="true">×</span></button>
+    <button class="detail-close close-dialog" type="button" aria-label="Fechar novo chamado" title="Fechar janela"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="modal-panel">
       <div class="modal-header"><h2 id="new-title">Novo chamado</h2></div>
       <form id="ticket-form" class="modal-form"><div class="modal-fields"><label>Título<input name="title" required minlength="3" maxlength="120"></label><label>Descrição<textarea name="description" rows="5" required minlength="5" maxlength="4000"></textarea></label><div class="form-grid"><label>Categoria<select name="category"><option value="software">Software</option><option value="hardware">Hardware</option><option value="network">Rede</option><option value="access">Acessos</option><option value="other">Outros</option></select></label><label>Prioridade<select name="priority"><option value="low">Baixa</option><option value="medium" selected>Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label></div></div><div class="modal-footer"><p id="ticket-error" class="error" role="alert"></p><button type="submit" class="primary">Abrir chamado</button></div></form>
     </div>
   </dialog>
   <dialog id="detail-dialog" class="modal-shell" aria-labelledby="detail-title">
-    <button class="detail-close close-dialog" type="button" aria-label="Fechar chamado" title="Fechar janela"><span aria-hidden="true">×</span></button>
+    <button class="detail-close close-dialog" type="button" aria-label="Fechar chamado" title="Fechar janela"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="modal-panel ticket-panel">
       <header class="modal-header ticket-header"><h2 id="detail-title"></h2><div id="detail-status" class="detail-status"></div></header>
       <div id="detail-scroll" class="detail-scroll">
@@ -93,7 +93,7 @@
     </div>
   </dialog>
   <dialog id="edit-user-dialog" class="modal-shell" aria-labelledby="edit-user-title">
-    <button class="detail-close close-dialog" type="button" aria-label="Fechar edição de usuário" title="Fechar janela"><span aria-hidden="true">×</span></button>
+    <button class="detail-close close-dialog" type="button" aria-label="Fechar edição de usuário" title="Fechar janela"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="modal-panel">
       <div class="modal-header"><h2 id="edit-user-title">Editar usuário</h2></div>
       <form id="edit-user-form" class="modal-form"><div class="modal-fields">
@@ -119,7 +119,7 @@
     </form>
   </dialog>
   <dialog id="notification-dialog" class="modal-shell" aria-labelledby="notification-title">
-    <button class="detail-close close-dialog" type="button" aria-label="Fechar notificações" title="Fechar janela"><span aria-hidden="true">×</span></button>
+    <button class="detail-close close-dialog" type="button" aria-label="Fechar notificações" title="Fechar janela"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="modal-panel">
       <div class="modal-header notification-header"><h2 id="notification-title">Notificações</h2><button id="read-all-notifications" class="quiet" type="button">Marcar todas como lidas</button></div>
       <div id="notification-list" class="modal-fields" aria-live="polite"></div>
