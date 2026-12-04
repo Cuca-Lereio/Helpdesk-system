@@ -425,7 +425,8 @@ async function openDetail(id,{background=false}={}){
   }
   const history=$("history");
   if(!same(t.history,historySnapshot)){
-  const oldScroll=dialog.scrollTop;
+  const scroll=$("detail-scroll");
+  const oldScroll=scroll.scrollTop;
   history.replaceChildren();
   for(const h of t.history){
     const article=node("article"),date=new Date(h.created_at);
@@ -433,13 +434,27 @@ async function openDetail(id,{background=false}={}){
     history.append(article);
   }
   historySnapshot=t.history;
-  if(!newDetail)dialog.scrollTop=oldScroll;
+  if(!newDetail)scroll.scrollTop=oldScroll;
   }
   $("comment-form").hidden=t.status==="closed" || !(canManage||t.requester_id===user.id);
-  if(!dialog.open)dialog.showModal();
+  if(!dialog.open){
+    dialog.showModal();
+    $("detail-scroll").scrollTop=0;
+  }
 }
+$("comment-form").elements.message.addEventListener("keydown",e=>{
+  if(e.key!=="Enter" || e.shiftKey || e.isComposing || e.keyCode===229)return;
+  e.preventDefault();
+  const form=e.currentTarget.form;
+  const submit=form.querySelector('[type="submit"]');
+  if(e.repeat || submit.disabled || form.hidden || !form.elements.message.value.trim())return;
+  form.requestSubmit(submit);
+});
 $("comment-form").addEventListener("submit",e=>{
-  e.preventDefault();withForm(e.currentTarget,async()=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  if(form.hidden || form.querySelector('[type="submit"]').disabled || !form.elements.message.value.trim())return;
+  withForm(form,async()=>{
     const id=selected, active=token, form=$("comment-form");
     const message=values(form);
     await send("/tickets/"+id+"/comments",message);
