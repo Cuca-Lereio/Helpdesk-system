@@ -23,7 +23,7 @@ def create_app(db_path=None):
         finally:
             engine.dispose()
 
-    app = FastAPI(title="HelpDesk API", version="0.2.7", lifespan=lifespan)
+    app = FastAPI(title="HelpDesk API", version="0.2.8", lifespan=lifespan)
     app.include_router(router)
 
     @app.exception_handler(RequestValidationError)
