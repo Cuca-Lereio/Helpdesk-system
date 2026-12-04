@@ -17,6 +17,7 @@ flowchart LR
 | Abrir chamado | Sim | Sim | Sim |
 | Consultar | Próprios | Próprios, livres e atribuídos a si | Todos |
 | Assumir | Não | Sim | Atribui a um técnico |
+| Trocar ou remover responsável | Não | Não | Sim, exceto chamados encerrados |
 | Alterar status | Não | Chamados atribuídos a si | Sim |
 | Comentar | Próprios | Próprios ou atribuídos a si | Todos |
 | Cadastrar usuários | Não | Não | Sim |
@@ -31,9 +32,13 @@ stateDiagram-v2
     Aberto --> EmAtendimento: atribuição
     EmAtendimento --> Resolvido
     Resolvido --> EmAtendimento: reabertura
+    EmAtendimento --> Aberto: remoção do responsável
+    Resolvido --> Aberto: remoção do responsável
     Resolvido --> Encerrado
     Encerrado --> [*]
 ```
+
+Ao remover o responsável, o chamado retorna à fila de abertos. A transferência mantém o status atual e registra a mudança no histórico. Chamados encerrados não podem ser reatribuídos.
 
 ## Segurança
 
