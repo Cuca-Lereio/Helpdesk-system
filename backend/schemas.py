@@ -39,6 +39,10 @@ class Assignment(Payload):
     technician_id: int | None = Field(default=None, gt=0)
 
 
+class AssignmentChange(Payload):
+    technician_id: int | None = Field(gt=0)
+
+
 class StatusChange(Payload):
     status: Status
 
