@@ -47,9 +47,9 @@ Ao remover o responsável, o chamado retorna à fila de abertos. A transferênci
 
 Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito horas; apenas o hash do token é persistido. A interface usa um cookie HttpOnly com SameSite=Strict e Secure em HTTPS, sem armazenamento de tokens no localStorage. Requisições de alteração autenticadas por cookie exigem um cabeçalho próprio da aplicação. O acesso por token Bearer continua disponível para clientes da API. Atualizar a página restaura uma sessão válida. Alterar o login, a senha ou o perfil de uma conta revoga suas sessões. Administradores não podem alterar o próprio perfil; técnicos com chamados não encerrados devem transferir ou remover a atribuição antes de mudar de perfil. As permissões são verificadas pelo servidor, não apenas pela interface.
 
-O banco de dados fica fora da pasta pública. O CSV trata valores que poderiam ser interpretados como fórmulas. O login possui limitação de tentativas por IP em memória, adequada à execução local com um processo.
+O banco de dados fica fora da pasta pública. O CSV trata valores que poderiam ser interpretados como fórmulas. O login possui limitação de dez tentativas por minuto por IP em memória e dez tentativas por conta em cinco minutos, persistidas no SQLite. A API limita o tráfego a 600 requisições por minuto por IP e o corpo de requisições de escrita a 64 KiB. As operações de escrita revalidam a sessão e a autorização sob a trava de escrita do SQLite. O registro administrativo é acessível apenas a administradores. A documentação interativa da API é desativada por padrão.
 
-Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, recuperação de senhas, backups, migrações de esquema e revisão de segurança. A versão inicial é voltada à execução local.
+Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, recuperação de senhas, backups, migrações de esquema e revisão de segurança. A versão 1.0.0 tem escopo de execução local e em rede privada, com um processo de aplicação. Consulte a [revisão de segurança](security-audit.md) e o [guia operacional](operations.md).
 
 ## Gestão de contas e notificações
 
