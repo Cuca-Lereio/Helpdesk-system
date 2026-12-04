@@ -20,7 +20,7 @@ flowchart LR
 | Trocar ou remover responsável | Não | Não | Sim, exceto chamados encerrados |
 | Alterar status | Não | Chamados atribuídos a si | Sim |
 | Comentar | Próprios | Próprios ou atribuídos a si | Todos |
-| Cadastrar usuários | Não | Não | Sim |
+| Cadastrar e editar usuários | Não | Não | Sim |
 
 Os comentários são visíveis aos usuários autorizados a consultar o chamado. Não há comentários internos nesta versão.
 
@@ -42,8 +42,8 @@ Ao remover o responsável, o chamado retorna à fila de abertos. A transferênci
 
 ## Segurança
 
-Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito horas; apenas o hash do token é persistido. O token de acesso permanece na memória do navegador, e atualizar a página exige novo login. As permissões são verificadas pelo servidor, não apenas pela interface.
+Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito horas; apenas o hash do token é persistido. O token de acesso permanece na memória do navegador, e atualizar a página exige novo login. Alterar o login, a senha ou o perfil de uma conta revoga suas sessões. Administradores não podem alterar o próprio perfil; técnicos com chamados não encerrados devem transferir ou remover a atribuição antes de mudar de perfil. As permissões são verificadas pelo servidor, não apenas pela interface.
 
 O banco de dados fica fora da pasta pública. O CSV trata valores que poderiam ser interpretados como fórmulas. O login possui limitação de tentativas por IP em memória, adequada à execução local com um processo.
 
-Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, gestão de contas e recuperação de senhas, backups, migrações de esquema e revisão de segurança. A versão inicial é voltada à execução local.
+Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, recuperação de senhas e desativação de contas, backups, migrações de esquema e revisão de segurança. A versão inicial é voltada à execução local.
