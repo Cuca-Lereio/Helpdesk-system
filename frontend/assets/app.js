@@ -8,6 +8,7 @@ const labels = {
 };
 let token = null, user = null, allTickets = [], allUsers = [], selected = null;
 const SYNC_INTERVAL = 5000;
+let editingUser = null;
 let busy = 0, polling = false, refreshRevision = 0, detailRevision = 0, detailPending = 0;
 let dashboardSnapshot = null, detailActionsSnapshot = null, historySnapshot = null;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -35,7 +36,8 @@ function notify(message, bad=false) {
   $("notice").hidden = !message;
 }
 function resetSession() {
-  token = null; user = null; allTickets = []; allUsers = []; selected = null;
+  token = null; user = null; allTickets = []; allUsers = []; selected = null; editingUser = null;
+  $("edit-user-form").reset();
   refreshRevision++; detailRevision++;
   dashboardSnapshot = null; detailActionsSnapshot = null; historySnapshot = null;
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
@@ -140,9 +142,52 @@ function renderUsers(){
   for(const u of allUsers){
     const row=node("div",undefined,"user-row"),copy=node("div");
     copy.append(node("strong",u.name),node("small",u.username+" · "+u.department));
-    row.append(copy,pill(u.role));list.append(row);
+    const controls=node("div",undefined,"user-controls");
+    controls.append(pill(u.role),button("Editar",()=>openUserEditor(u.id)));
+    row.append(copy,controls);list.append(row);
   }
 }
+function openUserEditor(id){
+  if(!user || user.role!=="admin")return;
+  const target=allUsers.find(u=>u.id===id);
+  if(!target)return;
+  const form=$("edit-user-form");
+  form.reset();
+  editingUser=id;
+  for(const k of ["name","username","department","role"])form.elements[k].value=target[k];
+  form.elements.role.disabled=id===user.id;
+  $("edit-user-error").textContent="";
+  $("edit-user-dialog").showModal();
+}
+$("edit-user-dialog").addEventListener("close",()=>{
+  editingUser=null;
+  $("edit-user-form").reset();
+});
+$("edit-user-form").addEventListener("submit",e=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  withForm(form,async()=>{
+    const id=editingUser, active=token;
+    const payload=values(form);
+    payload.role=form.elements.role.value;
+    if(!payload.password)delete payload.password;
+    const result=await send("/users/"+id,payload,"PATCH");
+    if(token!==active)return;
+    $("edit-user-dialog").close();
+    if(id===user.id && result.sessions_revoked){
+      resetSession();
+      $("login-error").textContent="Dados atualizados. Entre novamente com suas novas credenciais.";
+      return;
+    }
+    if(id===user.id){
+      user=result.user;
+      $("account-name").textContent=user.name;
+      $("greeting").textContent="Olá, "+user.name+".";
+    }
+    notify("Usuário atualizado.");
+    await refresh();
+  },"edit-user-error");
+});
 async function refresh({background=false}={}){
   if (!token || !user) return;
   const active = token, revision = ++refreshRevision;
@@ -229,7 +274,8 @@ async function openDetail(id,{background=false}={}){
   $("detail-title").textContent="#"+t.id+" · "+t.title;
   $("detail-meta").textContent=[labels[t.category],labels[t.priority],labels[t.status],t.requester,t.assignee || "Sem técnico"].join(" · ");
   $("detail-description").textContent=t.description;
-  const actions=$("detail-actions");
+  const actions=$("detail-actions"), assignment=$("detail-assignment");
+  $("detail-status").replaceChildren(node("span","Status atual: "),pill(t.status));
   const canManage=user.role==="admin" || (user.role==="technician"&&t.assignee_id===user.id);
   const technicians=allUsers.filter(u=>u.role==="technician");
   const actionState=[t.id,t.status,t.assignee_id,canManage,user.role,technicians.map(u=>[u.id,u.name])];
@@ -244,18 +290,20 @@ async function openDetail(id,{background=false}={}){
     finally{busy--;}
   };
   if(!same(actionState,detailActionsSnapshot)){
-  const previousChoice=actions.querySelector("select")?.value;
-  actions.replaceChildren();
+  const previousChoice=assignment.querySelector("select")?.value;
+  actions.replaceChildren(); assignment.replaceChildren();
+  const assignmentControls=node("div",undefined,"actions");
+  const statusControls=node("div",undefined,"actions");
   detailActionsSnapshot=actionState;
   if(t.status==="open" && !t.assignee_id && user.role==="technician"){
-    actions.append(button("Assumir chamado",()=>action("/assign",{}),"primary"));
+    assignmentControls.append(button("Assumir chamado",()=>action("/assign",{}),"primary"));
   }
   if(t.status==="open" && !t.assignee_id && user.role==="admin"){
     const sel=node("select");sel.setAttribute("aria-label","Técnico responsável");
     for(const u of technicians){const o=node("option",u.name);o.value=u.id;sel.append(o);}
     if(Array.from(sel.options).some(o=>o.value===previousChoice))sel.value=previousChoice;
-    if(sel.options.length)actions.append(sel,button("Atribuir",()=>action("/assign",{technician_id:Number(sel.value)}),"primary"));
-    else actions.append(node("p","Cadastre um técnico para atribuir o chamado.","muted"));
+    if(sel.options.length)assignmentControls.append(sel,button("Atribuir",()=>action("/assign",{technician_id:Number(sel.value)}),"primary"));
+    else assignmentControls.append(node("p","Cadastre um técnico para atribuir o chamado.","muted"));
   }
   if(t.assignee_id && t.status!=="closed" && user.role==="admin"){
     const sel=node("select");sel.setAttribute("aria-label","Alterar técnico responsável");
@@ -265,12 +313,12 @@ async function openDetail(id,{background=false}={}){
     }
     if(previousChoice && Array.from(sel.options).some(o=>o.value===previousChoice))sel.value=previousChoice;
     if(sel.options.length>1){
-      actions.append(sel,button("Trocar responsável",async()=>{
+      assignmentControls.append(sel,button("Trocar responsável",async()=>{
         if(!sel.value){$("detail-error").textContent="Selecione outro técnico.";return;}
         await action("/assignment",{technician_id:Number(sel.value)},"PATCH");
       }));
     }
-    actions.append(button("Remover responsável",async()=>{
+    assignmentControls.append(button("Remover responsável",async()=>{
       if(window.confirm("Remover o técnico e devolver o chamado à fila de abertos?")){
         await action("/assignment",{technician_id:null},"PATCH");
       }
@@ -279,11 +327,13 @@ async function openDetail(id,{background=false}={}){
   if(canManage){
     const transitions={in_progress:["resolved"],resolved:["closed","in_progress"]};
     const actionLabels={resolved:"Marcar como resolvido",closed:"Encerrar chamado",in_progress:"Reabrir atendimento"};
-    for(const s of transitions[t.status] || []) actions.append(button(actionLabels[s],async()=>{
+    for(const s of transitions[t.status] || []) statusControls.append(button(actionLabels[s],async()=>{
       if(s==="closed" && !window.confirm("Encerrar este chamado? O histórico será preservado."))return;
       await action("/status",{status:s},"PATCH");
     }));
   }
+  if(statusControls.childElementCount)actions.append(node("h3","Alterar status","action-heading"),statusControls);
+  if(assignmentControls.childElementCount)assignment.append(node("h3","Responsável pelo atendimento","action-heading"),assignmentControls);
   }
   const history=$("history");
   if(!same(t.history,historySnapshot)){
