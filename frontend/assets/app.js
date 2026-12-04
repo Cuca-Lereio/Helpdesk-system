@@ -12,6 +12,8 @@ const ticketScrollPositions = new Map();
 const nearBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
 let editingUser = null;
 let notificationsSnapshot = null;
+let noticeTimer = null;
+const readThroughByTicket = new Map();
 let busy = 0, polling = false, refreshRevision = 0, detailRevision = 0, detailPending = 0;
 let dashboardSnapshot = null, detailActionsSnapshot = null, historySnapshot = null;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -34,12 +36,20 @@ const button = (text, action, className="quiet") => {
 };
 const values = form => Object.fromEntries(new FormData(form));
 function notify(message, bad=false) {
+  clearTimeout(noticeTimer);
+  noticeTimer=null;
   $("notice").textContent = message;
   $("notice").classList.toggle("bad", bad);
   $("notice").hidden = !message;
+  if(message) noticeTimer=setTimeout(()=>{
+    $("notice").hidden=true;
+    $("notice").textContent="";
+    noticeTimer=null;
+  },bad?10000:5000);
 }
 function resetSession() {
   ticketScrollPositions.clear();
+  readThroughByTicket.clear();
   token = null; user = null; allTickets = []; allUsers = []; selected = null; editingUser = null;
   $("edit-user-form").reset();
   refreshRevision++; detailRevision++;
@@ -341,6 +351,25 @@ function confirmAction(title,message,accept,style="danger"){
     dialog.showModal();
   });
 }
+async function acknowledgeTicket(t){
+  if(!token || !user || document.hidden || !$("detail-dialog").open || selected!==t.id)return;
+  if(user.role!=="admin" && t.requester_id!==user.id &&
+     !(user.role==="technician" && t.assignee_id===user.id))return;
+  const through=t.history.reduce((max,h)=>Math.max(max,h.id),0);
+  if(!through || through<=(readThroughByTicket.get(t.id)||0))return;
+  const active=token;
+  try{
+    await send("/tickets/"+t.id+"/notifications/read?through_id="+through,{});
+    if(token!==active)return;
+    readThroughByTicket.set(t.id,Math.max(through,readThroughByTicket.get(t.id)||0));
+    // Invalidate older in-flight refreshes before fetching the current unread count.
+    const revision=++refreshRevision;
+    const data=await api("/notifications");
+    if(token===active && revision===refreshRevision)renderNotifications(data);
+  }catch(e){
+    if(token===active)console.debug("Leitura de notificações indisponível:",e.message);
+  }
+}
 async function openDetail(id,{background=false,followLatest=false}={}){
   const dialog=$("detail-dialog");
   if(!token || !user || (background && (!dialog.open || selected!==id))) return;
@@ -451,6 +480,7 @@ async function openDetail(id,{background=false,followLatest=false}={}){
   if(!dialog.open)dialog.showModal();
   scroll.scrollTop=follow?scroll.scrollHeight:previousTop;
   rememberTicketScroll();
+  if(nearBottom(scroll) && !$("confirm-dialog").open)await acknowledgeTicket(t);
 }
 $("comment-form").elements.message.addEventListener("keydown",e=>{
   if(e.key!=="Enter" || e.shiftKey || e.isComposing || e.keyCode===229)return;
