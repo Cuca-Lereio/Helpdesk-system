@@ -366,13 +366,48 @@ function cacheTicketHistory(){
   ticketHistoryCache.set(selected,{items:historySnapshot,more:historyHasMore});
   while(ticketHistoryCache.size>5)ticketHistoryCache.delete(ticketHistoryCache.keys().next().value);
 }
+// Icons are fixed local paths; user content is always assigned as text.
+const detailIcons={
+  employee:["M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2","M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0"],
+  technician:["M3 14v-3a9 9 0 0 1 18 0v3","M3 14v3a2 2 0 0 0 2 2h2v-7H5a2 2 0 0 0-2 2Z","M21 14v3a2 2 0 0 1-2 2h-2v-7h2a2 2 0 0 1 2 2Z","M21 17v1a4 4 0 0 1-4 4h-4"],
+  admin:["M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z","m9 12 2 2 4-4"],
+  status:["M20 7 9 18l-5-5"],
+  assign:["M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2","M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0","M19 8v6m-3-3h6"],
+  remove:["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0","M8 12h8"],
+  close:["M7 7l10 10M17 7 7 17"],
+  reopen:["M3 12a9 9 0 1 1 3 6.7","M3 4v8h8"]
+};
+function detailIcon(name){
+  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+  for(const [key,value] of Object.entries({viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"1.7","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true",focusable:"false"}))svg.setAttribute(key,value);
+  for(const d of detailIcons[name]||detailIcons.employee){
+    const path=document.createElementNS(ns,"path");path.setAttribute("d",d);svg.append(path);
+  }
+  return svg;
+}
+function detailButton(text,action,className,icon){
+  const b=button(text,action,className);b.classList.add("with-detail-icon");b.prepend(detailIcon(icon));return b;
+}
 function renderHistory(entries){
   if(!same(entries,historySnapshot)){
     const history=$("history");history.replaceChildren();
+    const kinds={created:"Abertura",assigned:"Atribuição",reassigned:"Transferência",unassigned:"Remoção de responsável",status:"Alteração de status"};
     for(const h of entries){
-      const article=node("article"),date=new Date(h.created_at);
-      article.append(node("strong",h.author),node("p",h.message),node("small",date.toLocaleString("pt-BR")));
-      history.append(article);
+      const role=["admin","technician","employee"].includes(h.author_role)?h.author_role:"unknown";
+      const article=node("article",undefined,"history-card"+(h.kind==="comment"?"":" history-event"));
+      const avatar=node("span",undefined,"history-avatar role-"+role);
+      avatar.append(detailIcon(role));
+      const content=node("div",undefined,"history-content"),head=node("div",undefined,"history-card-head");
+      const identity=node("div",undefined,"history-identity");
+      identity.append(node("strong",h.author));
+      if(role!=="unknown"){
+        const roleLabel=node("span",labels[role],"history-role");roleLabel.title="Perfil atual do autor";identity.append(roleLabel);
+      }
+      const date=new Date(h.created_at),time=node("time",date.toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}));
+      if(!Number.isNaN(date.getTime()))time.dateTime=date.toISOString();
+      head.append(identity,time);content.append(head);
+      if(kinds[h.kind])content.append(node("span",kinds[h.kind],"history-kind"));
+      content.append(node("p",h.message));article.append(avatar,content);history.append(article);
     }
     historySnapshot=entries;
   }
@@ -553,13 +588,13 @@ async function openDetail(id,{background=false,followLatest=false}={}){
   const statusControls=node("div",undefined,"actions");
   detailActionsSnapshot=actionState;
   if(t.status==="open" && !t.assignee_id && user.role==="technician"){
-    assignmentControls.append(button("Assumir chamado",()=>action("/assign",{}),"primary"));
+    assignmentControls.append(detailButton("Assumir chamado",()=>action("/assign",{}),"primary","assign"));
   }
   if(t.status==="open" && !t.assignee_id && user.role==="admin"){
     const sel=node("select");sel.setAttribute("aria-label","Técnico responsável");
     for(const u of technicians){const o=node("option",u.name);o.value=u.id;sel.append(o);}
     if(Array.from(sel.options).some(o=>o.value===previousChoice))sel.value=previousChoice;
-    if(sel.options.length)assignmentControls.append(sel,button("Atribuir",()=>action("/assign",{technician_id:Number(sel.value)}),"primary"));
+    if(sel.options.length)assignmentControls.append(sel,detailButton("Atribuir",()=>action("/assign",{technician_id:Number(sel.value)}),"primary","assign"));
     else assignmentControls.append(node("p","Cadastre um técnico para atribuir o chamado.","muted"));
   }
   if(t.assignee_id && t.status!=="closed" && user.role==="admin"){
@@ -570,25 +605,25 @@ async function openDetail(id,{background=false,followLatest=false}={}){
     }
     if(previousChoice && Array.from(sel.options).some(o=>o.value===previousChoice))sel.value=previousChoice;
     if(sel.options.length>1){
-      assignmentControls.append(sel,button("Trocar responsável",async()=>{
+      assignmentControls.append(sel,detailButton("Trocar responsável",async()=>{
         if(!sel.value){$("detail-error").textContent="Selecione outro técnico.";return;}
         await action("/assignment",{technician_id:Number(sel.value)},"PATCH");
-      }));
+      },"quiet","assign"));
     }
-    assignmentControls.append(button("Remover responsável",async()=>{
+    assignmentControls.append(detailButton("Remover responsável",async()=>{
       if(await confirmAction("Remover responsável","O chamado voltará à fila de abertos. O histórico será preservado.","Remover responsável") && token===active && selected===id){
         await action("/assignment",{technician_id:null},"PATCH");
       }
-    },"quiet danger"));
+    },"quiet danger","remove"));
   }
   if(canManage){
     const transitions={in_progress:["resolved"],resolved:["in_progress"]};
     const actionLabels={resolved:"Marcar como resolvido",in_progress:"Reabrir atendimento"};
-    for(const s of transitions[t.status] || []) statusControls.append(button(actionLabels[s],async()=>{
+    for(const s of transitions[t.status] || []) statusControls.append(detailButton(actionLabels[s],async()=>{
       if(token!==active || selected!==id)return;
       await action("/status",{status:s},"PATCH");
-    },"quiet "+({resolved:"positive",in_progress:"warning"}[s] || "")));
-    if(canCloseTicket(t))statusControls.append(button("Encerrar chamado",()=>closeTicket(t),"quiet danger"));
+    },"quiet "+({resolved:"positive",in_progress:"warning"}[s] || ""),s==="resolved"?"status":"reopen"));
+    if(canCloseTicket(t))statusControls.append(detailButton("Encerrar chamado",()=>closeTicket(t),"quiet danger","close"));
   }
   if(statusControls.childElementCount)actions.append(node("h3","Alterar status","action-heading"),statusControls);
   if(assignmentControls.childElementCount)assignment.append(node("h3","Responsável pelo atendimento","action-heading"),assignmentControls);

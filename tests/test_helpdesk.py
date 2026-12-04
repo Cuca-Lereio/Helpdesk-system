@@ -458,3 +458,20 @@ def test_admin_can_close_in_progress_but_technician_must_resolve(client):
     assert client.post(other+"/assign", headers=tech, json={}).status_code == 200
     assert client.patch(other+"/status", headers=tech, json={"status":"resolved"}).status_code == 200
     assert client.patch(other+"/status", headers=tech, json={"status":"closed"}).status_code == 200
+
+
+def test_history_exposes_only_author_display_fields_and_current_role(client):
+    ana = login(client, "ana")
+    admin = login(client, "admin")
+    tech = login(client, "tecnico")
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(base + "/assign", headers=tech, json={}).status_code == 200
+    assert client.post(base + "/comments", headers=admin, json={"message": "<b>Texto literal</b>"}).status_code == 201
+    entries = client.get(base, headers=ana).json()["history"]
+    assert [item["author_role"] for item in entries] == ["employee", "technician", "admin"]
+    assert entries[-1]["message"] == "<b>Texto literal</b>"
+    assert all(set(item) == {"id", "author", "author_role", "kind", "message", "created_at"} for item in entries)
+    paged = client.get(base + "/history?limit=2", headers=ana).json()
+    assert paged["items"] == entries[-2:]
+    bruno = login(client, "bruno")
+    assert client.get(base + "/history", headers=bruno).status_code == 404

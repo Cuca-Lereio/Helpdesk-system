@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 1.0.1
+
+- Refinamento da interface de detalhes do chamado: cartões de histórico, ícones por perfil, datas alinhadas e ações com ícones.
+- Preservação do rodapé fixo, paginação, sincronização e renderização textual segura.
+- Identificação do perfil atual do autor na resposta do histórico, sem alteração do esquema do banco.
+
 ## 1.0.0
 
 Primeira versão estável no escopo de execução local e rede privada.

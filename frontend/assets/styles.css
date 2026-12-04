@@ -49,3 +49,39 @@ dialog.modal-shell#notification-dialog{width:min(532px,calc(100% - 24px))}
 .pagination{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:16px}.pagination .muted{white-space:nowrap}.history-more{width:100%;margin:0 0 12px;font-size:12px}
 
 .ticket-row-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.ticket-row-actions .quiet{white-space:nowrap}#ticket-close-dialog{width:min(460px,calc(100% - 30px))}#ticket-close-message{overflow-wrap:anywhere}#ticket-close-reason{width:100%;resize:vertical}#ticket-close-form .confirm-actions{margin-top:12px}
+
+/* Ticket detail: timeline, role identity and persistent action footer. */
+dialog.modal-shell#detail-dialog{width:min(912px,calc(100% - 24px))}
+#detail-dialog .ticket-panel{height:min(850px,90dvh);max-height:90dvh;background:#131e2d}
+#detail-dialog .ticket-header{padding:20px 24px;background:#152132}
+#detail-dialog .ticket-header h2{font-size:clamp(17px,2vw,20px);flex:1;min-width:180px}
+#detail-dialog #detail-meta{margin:0 0 12px;line-height:1.6}
+#detail-dialog .description{margin:0 0 22px;line-height:1.65}
+#detail-dialog .history-heading{margin:0 0 16px;font-size:15px}
+#detail-dialog .history{display:grid;gap:12px;border-left:1px solid #365b60;padding-left:19px;margin-left:5px}
+#detail-dialog .history-card{position:relative;display:grid;grid-template-columns:36px minmax(0,1fr);align-items:start;gap:12px;padding:13px 14px;background:#182536;border:1px solid #304156;border-radius:11px;min-width:0}
+#detail-dialog .history-card::before{content:"";position:absolute;top:22px;left:-24px;width:9px;height:9px;border-radius:50%;background:#82dfc0;border:2px solid #131e2d;box-sizing:content-box}
+#detail-dialog .history-avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:9px;color:#d1deec;background:#314357}
+#detail-dialog .history-avatar.role-employee{background:#244a73;color:#b7daff}
+#detail-dialog .history-avatar.role-technician{background:#245b50;color:#a7f3d8}
+#detail-dialog .history-avatar.role-admin{background:#4a3c73;color:#ddd0ff}
+#detail-dialog .history-avatar svg{width:21px;height:21px}
+#detail-dialog .history-content{min-width:0}
+#detail-dialog .history-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 12px;flex-wrap:wrap}
+#detail-dialog .history-identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0;overflow-wrap:anywhere}
+#detail-dialog .history-identity strong{font-size:13px}
+#detail-dialog .history-role,#detail-dialog .history-kind{font-size:11px;color:#a6b9ce}
+#detail-dialog .history-kind{display:block;margin-top:4px;font-weight:600}
+#detail-dialog .history-card time{font-size:11px;color:#9badc4;white-space:nowrap;font-variant-numeric:tabular-nums}
+#detail-dialog .history-card p{margin:6px 0 0;line-height:1.6;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+#detail-dialog .history-event{background:#152130}
+#detail-dialog .history-event::before{background:#849ab5}
+#detail-dialog .ticket-footer{background:#101a29;padding:14px 24px 16px}
+#detail-dialog .with-detail-icon{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+#detail-dialog .with-detail-icon svg{width:16px;height:16px;flex:none;pointer-events:none}
+#detail-dialog .ticket-action-bar .action-heading{font-size:11px;letter-spacing:.02em}
+#detail-dialog .comment-composer{gap:12px}
+#detail-dialog .comment-composer textarea{background:#0e1827;border-color:#35485f;border-radius:9px}
+@media(max-width:650px){#detail-dialog .history-card{grid-template-columns:30px minmax(0,1fr);gap:9px;padding:11px}#detail-dialog .history-avatar{width:30px;height:30px}#detail-dialog .history-avatar svg{width:18px;height:18px}#detail-dialog .history-card-head{gap:4px}#detail-dialog .ticket-header h2{min-width:0;flex-basis:100%}#detail-dialog .history{padding-left:14px}#detail-dialog .history-card::before{left:-19px}}
+@media(max-width:480px){dialog.modal-shell#detail-dialog{width:calc(100% - 16px)}#detail-dialog .ticket-header,#detail-dialog .ticket-footer{padding:12px 14px}#detail-dialog .history-card{gap:7px;padding:9px}#detail-dialog .history-card p{font-size:12px}}
+@media(max-height:500px){#detail-dialog .ticket-header,#detail-dialog .ticket-footer{padding-top:8px;padding-bottom:8px}}

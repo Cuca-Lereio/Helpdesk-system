@@ -79,7 +79,7 @@ def create_app(db_path=None, *, enable_docs=None):
 
     if enable_docs is None:
         enable_docs = os.getenv("HELPDESK_API_DOCS") == "1"
-    app = FastAPI(title="HelpDesk API", version="1.0.0", lifespan=lifespan,
+    app = FastAPI(title="HelpDesk API", version="1.0.1", lifespan=lifespan,
                   docs_url="/docs" if enable_docs else None,
                   redoc_url="/redoc" if enable_docs else None,
                   openapi_url="/openapi.json" if enable_docs else None)

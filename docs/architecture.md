@@ -56,3 +56,7 @@ Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, re
 Desativar uma conta revoga as sessões e impede novos logins. Os chamados não encerrados atribuídos a ela voltam à fila de abertos; registros anteriores são preservados. O administrador não pode desativar a própria conta. A reativação não restaura sessões antigas.
 
 O sino consulta comentários de outros usuários nos chamados relevantes para a conta atual, com atualização periódica e registro de leitura individual no banco. O painel lista as 50 respostas mais recentes e contabiliza as não lidas. As tabelas adicionais são criadas na inicialização, sem substituir os registros existentes.
+
+## Apresentação do histórico
+
+O histórico apresenta cartões em linha do tempo com o nome do autor, seu perfil atual, o tipo de evento e a data. O perfil é consultado na tabela de usuários; não representa uma fotografia histórica da função no momento da ação. O conteúdo dos registros é inserido como texto no DOM. As ações de atendimento e o campo de resposta permanecem no rodapé, independentes da rolagem do histórico.
