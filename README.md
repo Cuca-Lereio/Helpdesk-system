@@ -75,3 +75,5 @@ Licença MIT.
 ## Segurança — 0.3.0
 
 Formulários com POST explícito, limite de 64 KiB por corpo HTTP, limite geral de 600 requisições/minuto por IP, login limitado a 10 tentativas/minuto por IP e 10 por conta em 5 minutos (persistente no SQLite). Em um proxy compartilhado, os limites por IP podem ser compartilhados. Operações de escrita revalidam a sessão, o perfil e o estado da conta sob a trava de escrita do SQLite. A rota autenticada `GET /api/admin/audit` é restrita a administradores e registra ações sobre contas sem armazenar senhas. Novas tabelas são criadas automaticamente, sem apagar chamados ou usuários existentes.
+
+A listagem utiliza páginas de 50 chamados na interface (máximo de 100 por requisição), com busca no servidor. O histórico carrega inicialmente as 100 últimas entradas e permite consultar as anteriores. O painel agrega contagens no SQLite e a exportação CSV é transmitida progressivamente. O fluxo de CI inclui varredura de dependências e de segredos em todas as referências Git disponíveis.

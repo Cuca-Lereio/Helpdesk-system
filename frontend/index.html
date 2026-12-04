@@ -58,9 +58,9 @@
       <section id="tickets" class="page" hidden>
         <article class="panel">
           <div class="panel-head"><div><h2>Todos os chamados</h2><p class="muted">Consulte e acompanhe as solicitações disponíveis para você.</p></div><button class="primary new-ticket">+ Novo chamado</button></div>
-          <div class="toolbar"><label>Busca<input id="search" placeholder="Título ou número"></label><label>Status<select id="filter-status"><option value="">Todos</option><option value="open">Aberto</option><option value="in_progress">Em atendimento</option><option value="resolved">Resolvido</option><option value="closed">Encerrado</option></select></label><label>Prioridade<select id="filter-priority"><option value="">Todas</option><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label><button id="export" class="quiet">Exportar CSV</button></div>
+          <div class="toolbar"><label>Busca<input id="search" placeholder="Título ou número" maxlength="120"></label><label>Status<select id="filter-status"><option value="">Todos</option><option value="open">Aberto</option><option value="in_progress">Em atendimento</option><option value="resolved">Resolvido</option><option value="closed">Encerrado</option></select></label><label>Prioridade<select id="filter-priority"><option value="">Todas</option><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label><button id="export" class="quiet">Exportar CSV</button></div>
           <div class="table-scroll"><table><thead><tr><th>Chamado</th><th>Categoria</th><th>Prioridade</th><th>Status</th><th>Responsável</th><th></th></tr></thead><tbody id="ticket-list"></tbody></table></div>
-          <p id="empty-tickets" class="empty" hidden>Nenhum chamado encontrado.</p>
+          <p id="empty-tickets" class="empty" hidden>Nenhum chamado encontrado.</p><div class="pagination"><button id="ticket-prev" type="button" class="quiet" disabled>Anterior</button><span id="ticket-page-label" class="muted" aria-live="polite">Página 1</span><button id="ticket-next" type="button" class="quiet" disabled>Próxima</button></div>
         </article>
       </section>
       <section id="users" class="page" hidden>
@@ -83,7 +83,7 @@
       <header class="modal-header ticket-header"><h2 id="detail-title"></h2><div id="detail-status" class="detail-status"></div></header>
       <div id="detail-scroll" class="detail-scroll">
         <p id="detail-meta" class="muted"></p><p id="detail-description" class="description"></p>
-        <h3>Histórico de atendimento</h3><div id="history" class="history"></div>
+        <h3>Histórico de atendimento</h3><button id="history-more" class="quiet history-more" type="button" hidden>Carregar mensagens anteriores</button><div id="history" class="history"></div>
       </div>
       <footer id="detail-footer" class="modal-footer ticket-footer">
         <div class="ticket-action-bar"><div id="detail-actions"></div><div id="detail-assignment"></div></div>

@@ -8,8 +8,8 @@ from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.security import HTTPAuthorizationCredentials
-from fastapi.responses import Response, JSONResponse
-from sqlalchemy import select, update, delete, or_, exists, func, literal
+from fastapi.responses import Response, JSONResponse, StreamingResponse
+from sqlalchemy import select, update, delete, or_, exists, func, literal, cast, String
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
@@ -53,6 +53,22 @@ def ticket_data(db, t):
               "priority", "status", "requester_id", "assignee_id", "created_at", "updated_at")},
             "requester": requester.name, "department": requester.department,
             "assignee": assignee.name if assignee else None}
+
+
+def ticket_rows(user):
+    requester = aliased(User)
+    assignee = aliased(User)
+    return (select(Ticket, requester.name, requester.department, assignee.name)
+            .join(requester, requester.id == Ticket.requester_id)
+            .outerjoin(assignee, assignee.id == Ticket.assignee_id)
+            .where(scope(user)))
+
+
+def row_data(row):
+    t, requester, department, assignee = row
+    return {**{k: getattr(t, k) for k in ("id", "title", "description", "category",
+              "priority", "status", "requester_id", "assignee_id", "created_at", "updated_at")},
+            "requester": requester, "department": department, "assignee": assignee}
 
 
 def record(db, ticket_id, user, kind, message):
@@ -336,14 +352,22 @@ def read_ticket_notifications(ticket_id: int, through_id: int, db: Session = Dep
 
 
 @router.get("/tickets")
-def tickets(status: str | None = None, priority: str | None = None,
+def tickets(status: str | None = Query(default=None, max_length=20),
+            priority: str | None = Query(default=None, max_length=20),
+            q: str | None = Query(default=None, max_length=120),
+            limit: int = Query(default=100, ge=1, le=100),
+            offset: int = Query(default=0, ge=0, le=1000000),
             db: Session = Depends(get_db), user: User = Depends(current_user)):
-    stmt = select(Ticket).where(scope(user))
+    stmt = ticket_rows(user)
     if status:
         stmt = stmt.where(Ticket.status == status)
     if priority:
         stmt = stmt.where(Ticket.priority == priority)
-    return [ticket_data(db, t) for t in db.scalars(stmt.order_by(Ticket.id.desc()))]
+    if q and q.strip():
+        term = q.strip().lower()
+        stmt = stmt.where(or_(func.lower(Ticket.title).contains(term, autoescape=True),
+                              cast(Ticket.id, String).contains(term, autoescape=True)))
+    return [row_data(row) for row in db.execute(stmt.order_by(Ticket.id.desc()).limit(limit).offset(offset))]
 
 
 @router.post("/tickets", status_code=201)
@@ -360,10 +384,13 @@ def create_ticket(payload: TicketCreate, db: Session = Depends(get_db), user: Us
 def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
     counts = dict.fromkeys(STATUSES, 0)
     categories = dict.fromkeys(("software", "hardware", "network", "access", "other"), 0)
-    for status, category in db.execute(select(Ticket.status, Ticket.category).where(scope(user))):
-        counts[status] += 1
-        categories[category] += 1
-    return {"counts": counts, "categories": categories, "total": sum(counts.values())}
+    stmt = (select(Ticket.status, Ticket.category, func.count(Ticket.id))
+            .where(scope(user)).group_by(Ticket.status, Ticket.category))
+    for status, category, amount in db.execute(stmt):
+        counts[status] += amount
+        categories[category] += amount
+    recent = [row_data(row) for row in db.execute(ticket_rows(user).order_by(Ticket.id.desc()).limit(5))]
+    return {"counts": counts, "categories": categories, "total": sum(counts.values()), "recent": recent}
 
 
 def csv_cell(value):
@@ -375,26 +402,60 @@ def csv_cell(value):
 
 
 @router.get("/tickets/export.csv")
-def export_tickets(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    output = io.StringIO()
-    writer = csv.writer(output, delimiter=";")
-    writer.writerow(["ID", "Título", "Categoria", "Prioridade", "Status", "Solicitante", "Setor", "Técnico", "Abertura"])
-    for t in db.scalars(select(Ticket).where(scope(user)).order_by(Ticket.id)):
-        row = ticket_data(db, t)
-        writer.writerow([csv_cell(row[k]) for k in ("id", "title", "category", "priority", "status",
-                         "requester", "department", "assignee", "created_at")])
-    return Response("\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": 'attachment; filename="chamados.csv"'})
+def export_tickets(request: Request, user: User = Depends(current_user)):
+    # A separate session belongs to the streaming generator, not the request dependency.
+    stmt = ticket_rows(user).order_by(Ticket.id).execution_options(yield_per=100)
+    sessions = request.app.state.sessions
+
+    def generate():
+        output = io.StringIO()
+        writer = csv.writer(output, delimiter=";")
+
+        def line(values):
+            output.seek(0)
+            output.truncate()
+            writer.writerow(values)
+            return output.getvalue()
+
+        yield "\ufeff" + line(["ID", "Título", "Categoria", "Prioridade", "Status", "Solicitante", "Setor", "Técnico", "Abertura"])
+        with sessions() as db:
+            for result in db.execute(stmt):
+                row = row_data(result)
+                yield line([csv_cell(row[k]) for k in ("id", "title", "category", "priority", "status",
+                           "requester", "department", "assignee", "created_at")])
+
+    return StreamingResponse(generate(), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": 'attachment; filename="chamados.csv"'})
+
+
+def history_page(db, ticket_id, before_id=None, limit=100):
+    stmt = (select(History, User.name).join(User, User.id == History.author_id)
+            .where(History.ticket_id == ticket_id))
+    if before_id is not None:
+        stmt = stmt.where(History.id < before_id)
+    rows = list(db.execute(stmt.order_by(History.id.desc()).limit(limit + 1)))
+    return {"items": [{"id": h.id, "author": author, "kind": h.kind,
+                       "message": h.message, "created_at": h.created_at}
+                      for h, author in reversed(rows[:limit])],
+            "has_more": len(rows) > limit}
 
 
 @router.get("/tickets/{ticket_id}")
 def detail(ticket_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     t = get_ticket(db, user, ticket_id)
     result = ticket_data(db, t)
-    result["history"] = [{"id": h.id, "author": db.get(User, h.author_id).name, "kind": h.kind,
-                          "message": h.message, "created_at": h.created_at}
-                         for h in db.scalars(select(History).where(History.ticket_id == t.id).order_by(History.id))]
+    page = history_page(db, t.id)
+    result["history"] = page["items"]
+    result["history_has_more"] = page["has_more"]
     return result
+
+
+@router.get("/tickets/{ticket_id}/history")
+def ticket_history(ticket_id: int, before_id: int | None = Query(default=None, gt=0),
+                   limit: int = Query(default=100, ge=1, le=100),
+                   db: Session = Depends(get_db), user: User = Depends(current_user)):
+    t = get_ticket(db, user, ticket_id)
+    return history_page(db, t.id, before_id, limit)
 
 
 @router.post("/tickets/{ticket_id}/assign")

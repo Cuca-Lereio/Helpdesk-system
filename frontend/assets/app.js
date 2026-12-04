@@ -8,6 +8,10 @@ const labels = {
 };
 let token = null, user = null, allTickets = [], allUsers = [], selected = null;
 const SYNC_INTERVAL = 5000;
+const TICKET_PAGE_SIZE = 50;
+let ticketPage=0, ticketHasMore=false, ticketQueryTimer=null;
+let historyHasMore=false;
+const ticketHistoryCache=new Map();
 const ticketScrollPositions = new Map();
 const nearBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
 let editingUser = null;
@@ -49,6 +53,9 @@ function notify(message, bad=false) {
 }
 function resetSession() {
   ticketScrollPositions.clear();
+  ticketHistoryCache.clear(); historyHasMore=false;
+  clearTimeout(ticketQueryTimer); ticketQueryTimer=null; ticketPage=0; ticketHasMore=false;
+  for(const id of ["search","filter-status","filter-priority"])$(id).value="";
   readThroughByTicket.clear();
   token = null; user = null; allTickets = []; allUsers = []; selected = null; editingUser = null;
   $("edit-user-form").reset();
@@ -123,12 +130,24 @@ document.querySelectorAll(".new-ticket").forEach(b => b.addEventListener("click"
   $("ticket-form").reset(); $("ticket-error").textContent = ""; $("new-dialog").showModal();
 }));
 document.querySelectorAll(".close-dialog").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
-for(const id of ["search","filter-status","filter-priority"]) $(id).addEventListener("input",renderTickets);
+function requestTicketPage(){
+  clearTimeout(ticketQueryTimer);
+  refreshRevision++;
+  ticketQueryTimer=setTimeout(()=>{
+    ticketQueryTimer=null;
+    if(token)void refresh().catch(e=>{if(token)notify(e.message,true);});
+  },250);
+}
+for(const id of ["search","filter-status","filter-priority"]) $(id).addEventListener("input",()=>{
+  ticketPage=0;requestTicketPage();
+});
+$("ticket-prev").addEventListener("click",()=>{if(ticketPage>0){ticketPage--;requestTicketPage();}});
+$("ticket-next").addEventListener("click",()=>{if(ticketHasMore){ticketPage++;requestTicketPage();}});
 function renderTickets() {
-  const q = $("search").value.trim().toLowerCase();
-  const s = $("filter-status").value, p = $("filter-priority").value;
-  const list = allTickets.filter(t => (!q || (String(t.id) + " " + t.title).toLowerCase().includes(q))
-    && (!s || t.status === s) && (!p || t.priority === p));
+  const list = allTickets;
+  $("ticket-prev").disabled=ticketPage===0;
+  $("ticket-next").disabled=!ticketHasMore;
+  $("ticket-page-label").textContent="Página "+(ticketPage+1);
   const tbody = $("ticket-list"); tbody.replaceChildren();
   for(const t of list) {
     const tr = node("tr"), first = node("td");
@@ -149,8 +168,9 @@ function renderDashboard(d) {
     line.append(node("span",labels[k]),p,node("strong",String(v)));chart.append(line);
   }
   const recent=$("recent");recent.replaceChildren();
-  if(!allTickets.length) recent.append(node("p","Nenhum chamado registrado.","empty"));
-  for(const t of allTickets.slice(0,5)) {
+  const recentTickets=d.recent||[];
+  if(!recentTickets.length) recent.append(node("p","Nenhum chamado registrado.","empty"));
+  for(const t of recentTickets) {
     const row=node("div",undefined,"recent-row"), copy=node("div");
     copy.append(button("#"+t.id+" · "+t.title,()=>openDetail(t.id),"link-btn"),node("small",t.requester));
     row.append(copy,pill(t.status));recent.append(row);
@@ -240,13 +260,23 @@ $("edit-user-form").addEventListener("submit",e=>{
 async function refresh({background=false}={}){
   if (!token || !user) return;
   const active = token, revision = ++refreshRevision;
-  const [tickets,dash,users,notifications]=await Promise.all([api("/tickets"),api("/dashboard"),user.role==="admin"?api("/users"):Promise.resolve([]),api("/notifications")]);
+  const params=new URLSearchParams({limit:String(TICKET_PAGE_SIZE+1),offset:String(ticketPage*TICKET_PAGE_SIZE)});
+  for(const [field,id] of [["q","search"],["status","filter-status"],["priority","filter-priority"]]){
+    if($(id).value.trim())params.set(field,$(id).value.trim());
+  }
+  const [page,dash,users,notifications]=await Promise.all([api("/tickets?"+params),api("/dashboard"),user.role==="admin"?api("/users"):Promise.resolve([]),api("/notifications")]);
   if(token!==active || revision!==refreshRevision || (background && busy)) return;
+  if(!page.length && ticketPage>0){ticketPage=0;return refresh({background});}
+  ticketHasMore=page.length>TICKET_PAGE_SIZE;
+  const tickets=page.slice(0,TICKET_PAGE_SIZE);
   const ticketsChanged = !same(tickets,allTickets);
   const usersChanged = !same(users,allUsers);
   const dashboardChanged = !same(dash,dashboardSnapshot);
   allTickets=tickets; allUsers=users; dashboardSnapshot=dash;
   if(ticketsChanged || !document.querySelector("#ticket-list tr")) renderTickets();
+  $("ticket-prev").disabled=ticketPage===0;
+  $("ticket-next").disabled=!ticketHasMore;
+  $("ticket-page-label").textContent="Página "+(ticketPage+1);
   if(ticketsChanged || dashboardChanged) renderDashboard(dash);
   if(usersChanged) renderUsers();
   renderNotifications(notifications);
@@ -311,7 +341,8 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)void sync(
 $("ticket-form").addEventListener("submit", e=>{
   e.preventDefault();withForm(e.currentTarget,async()=>{
     const t=await send("/tickets",values($("ticket-form")));
-    $("new-dialog").close();notify("Chamado #"+t.id+" aberto com sucesso.");await refresh();showPage("tickets");
+    $("new-dialog").close();notify("Chamado #"+t.id+" aberto com sucesso.");
+    ticketPage=0;await refresh();showPage("tickets");
   },"ticket-error");
 });
 $("user-form").addEventListener("submit",e=>{
@@ -326,6 +357,39 @@ $("export").addEventListener("click",async()=>{
     const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="chamados.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){notify(e.message,true);}
 });
+function cacheTicketHistory(){
+  if(selected===null || !historySnapshot)return;
+  ticketHistoryCache.delete(selected);
+  ticketHistoryCache.set(selected,{items:historySnapshot,more:historyHasMore});
+  while(ticketHistoryCache.size>5)ticketHistoryCache.delete(ticketHistoryCache.keys().next().value);
+}
+function renderHistory(entries){
+  if(!same(entries,historySnapshot)){
+    const history=$("history");history.replaceChildren();
+    for(const h of entries){
+      const article=node("article"),date=new Date(h.created_at);
+      article.append(node("strong",h.author),node("p",h.message),node("small",date.toLocaleString("pt-BR")));
+      history.append(article);
+    }
+    historySnapshot=entries;
+  }
+  $("history-more").hidden=!historyHasMore;
+}
+$("history-more").addEventListener("click",async()=>{
+  const id=selected, active=token, first=historySnapshot?.[0]?.id;
+  if(!id || !first || !historyHasMore || $("history-more").disabled)return;
+  const control=$("history-more");control.disabled=true;busy++;
+  try{
+    const page=await api("/tickets/"+id+"/history?before_id="+first);
+    if(token!==active || selected!==id || !$("detail-dialog").open || historySnapshot?.[0]?.id!==first)return;
+    const scroll=$("detail-scroll"),height=scroll.scrollHeight,top=scroll.scrollTop;
+    historyHasMore=page.has_more;
+    renderHistory([...page.items,...historySnapshot]);
+    scroll.scrollTop=top+scroll.scrollHeight-height;
+    rememberTicketScroll();cacheTicketHistory();
+  }catch(e){if(token===active && selected===id)$("detail-error").textContent=e.message;}
+  finally{busy--;control.disabled=false;}
+});
 function rememberTicketScroll(){
   if(selected===null || !$("detail-dialog").open)return;
   const scroll=$("detail-scroll");
@@ -334,7 +398,8 @@ function rememberTicketScroll(){
 $("detail-scroll").addEventListener("scroll",rememberTicketScroll,{passive:true});
 $("detail-dialog").addEventListener("close",()=>{
   if($("detail-dialog").open) return;
-  selected=null; detailRevision++; detailActionsSnapshot=null; historySnapshot=null;
+  cacheTicketHistory();
+  selected=null; detailRevision++; detailActionsSnapshot=null; historySnapshot=null; historyHasMore=false;
   $("comment-form").reset();
 });
 
@@ -396,8 +461,9 @@ async function openDetail(id,{background=false,followLatest=false}={}){
   const previousTop=newDetail?(saved?.top ?? 0):scroll.scrollTop;
   const follow=followLatest || (newDetail?(saved?.follow ?? true):nearBottom(scroll));
   if(newDetail){
+    cacheTicketHistory();
     $("comment-form").reset();
-    detailActionsSnapshot=null; historySnapshot=null;
+    detailActionsSnapshot=null; historySnapshot=null; historyHasMore=false;
     $("detail-error").textContent="";
   }
   selected=t.id;
@@ -466,16 +532,18 @@ async function openDetail(id,{background=false,followLatest=false}={}){
   if(statusControls.childElementCount)actions.append(node("h3","Alterar status","action-heading"),statusControls);
   if(assignmentControls.childElementCount)assignment.append(node("h3","Responsável pelo atendimento","action-heading"),assignmentControls);
   }
-  const history=$("history");
-  if(!same(t.history,historySnapshot)){
-  history.replaceChildren();
-  for(const h of t.history){
-    const article=node("article"),date=new Date(h.created_at);
-    article.append(node("strong",h.author),node("p",h.message),node("small",date.toLocaleString("pt-BR")));
-    history.append(article);
+  const cached=newDetail?ticketHistoryCache.get(t.id):{items:historySnapshot,more:historyHasMore};
+  const previous=cached?.items||[];
+  // Only join overlapping windows, never silently bridge a gap in history.
+  if(previous.length && t.history.some(h=>h.id===previous.at(-1).id)){
+    const merged=new Map([...previous,...t.history].map(h=>[h.id,h]));
+    historyHasMore=cached.more;
+    renderHistory([...merged.values()].sort((a,b)=>a.id-b.id));
+  }else{
+    historyHasMore=t.history_has_more;
+    renderHistory(t.history);
   }
-  historySnapshot=t.history;
-  }
+  cacheTicketHistory();
   $("comment-form").hidden=t.status==="closed" || !(canManage||t.requester_id===user.id);
   $("detail-footer").hidden=$("comment-form").hidden && !actions.childElementCount && !assignment.childElementCount;
   if(!dialog.open)dialog.showModal();

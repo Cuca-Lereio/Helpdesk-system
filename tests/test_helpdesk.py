@@ -370,3 +370,46 @@ def test_docs_explicit_opt_in(tmp_path):
     with TestClient(create_app(tmp_path / "docs.sqlite3", enable_docs=True)) as c:
         assert c.get("/docs").status_code == 200
         assert c.get("/openapi.json").status_code == 200
+
+
+def test_ticket_pages_filters_and_dashboard(client):
+    from backend.db import Ticket
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    with client.app.state.sessions() as db:
+        owner = db.scalar(select(User).where(User.username == "ana"))
+        db.add_all([Ticket(title=f"Item {i}", description="Teste de paginação",
+                           category="hardware", priority="low", requester_id=owner.id)
+                    for i in range(55)])
+        db.commit()
+    first = client.get("/api/tickets?limit=50", headers=ana).json()
+    second = client.get("/api/tickets?limit=50&offset=50", headers=ana).json()
+    assert len(first) == 50 and len(second) == 5
+    assert first[-1]["id"] > second[0]["id"]
+    assert client.get("/api/tickets?limit=101", headers=ana).status_code == 422
+    assert len(client.get("/api/tickets?q=Item%2054", headers=ana).json()) == 1
+    assert client.get("/api/tickets?q=Item%2054", headers=bruno).json() == []
+    dashboard = client.get("/api/dashboard", headers=ana).json()
+    assert dashboard["total"] == 55 and len(dashboard["recent"]) == 5
+    assert len(client.get("/api/tickets/export.csv", headers=ana).text.splitlines()) == 56
+
+
+def test_history_pages_keep_access_scope(client):
+    from backend.db import History
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    ticket_id = new_ticket(client, ana)
+    base = f"/api/tickets/{ticket_id}"
+    with client.app.state.sessions() as db:
+        owner = db.scalar(select(User).where(User.username == "ana"))
+        db.add_all([History(ticket_id=ticket_id, author_id=owner.id, kind="comment", message=f"Mensagem {i}")
+                    for i in range(105)])
+        db.commit()
+    detail = client.get(base, headers=ana).json()
+    assert len(detail["history"]) == 100 and detail["history_has_more"]
+    before = detail["history"][0]["id"]
+    page = client.get(base+f"/history?before_id={before}", headers=ana).json()
+    assert len(page["items"]) == 6 and not page["has_more"]
+    assert page["items"][-1]["id"] < before
+    assert client.get(base+"/history", headers=bruno).status_code == 404
+    assert client.get(base+"/history?limit=101", headers=ana).status_code == 422
