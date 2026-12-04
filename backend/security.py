@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
-from .db import LoginSession, User
+from .db import LoginSession, User, DisabledUser
 
 ITERATIONS = 600_000
 bearer = HTTPBearer(auto_error=False)
@@ -58,7 +58,7 @@ def current_user(token: str | None = Depends(session_token),
     if not record or record.expires_at <= int(time.time()):
         raise HTTPException(401, "Sessão inválida ou expirada.", headers={"WWW-Authenticate": "Bearer"})
     user = db.get(User, record.user_id)
-    if not user:
+    if not user or db.get(DisabledUser, user.id) is not None:
         raise HTTPException(401, "Sessão inválida.")
     return user
 
