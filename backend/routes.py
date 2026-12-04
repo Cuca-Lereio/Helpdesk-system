@@ -429,14 +429,14 @@ def export_tickets(request: Request, user: User = Depends(current_user)):
 
 
 def history_page(db, ticket_id, before_id=None, limit=100):
-    stmt = (select(History, User.name).join(User, User.id == History.author_id)
+    stmt = (select(History, User.name, User.role).join(User, User.id == History.author_id)
             .where(History.ticket_id == ticket_id))
     if before_id is not None:
         stmt = stmt.where(History.id < before_id)
     rows = list(db.execute(stmt.order_by(History.id.desc()).limit(limit + 1)))
-    return {"items": [{"id": h.id, "author": author, "kind": h.kind,
+    return {"items": [{"id": h.id, "author": author, "author_role": role, "kind": h.kind,
                        "message": h.message, "created_at": h.created_at}
-                      for h, author in reversed(rows[:limit])],
+                      for h, author, role in reversed(rows[:limit])],
             "has_more": len(rows) > limit}
 
 

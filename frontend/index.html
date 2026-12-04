@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
   <title>HelpDesk | Central de suporte</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=1.0.0">
-  <script src="/assets/app.js?v=1.0.0" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=1.0.1">
+  <script src="/assets/app.js?v=1.0.1" defer></script>
 </head>
 <body>
   <main id="login-screen" class="login-screen">
@@ -34,7 +34,7 @@
         <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
         <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v1.0.0</small></div>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v1.0.1</small></div>
     </aside>
     <main class="workspace">
       <header class="topbar">
@@ -83,7 +83,7 @@
       <header class="modal-header ticket-header"><h2 id="detail-title"></h2><div id="detail-status" class="detail-status"></div></header>
       <div id="detail-scroll" class="detail-scroll">
         <p id="detail-meta" class="muted"></p><p id="detail-description" class="description"></p>
-        <h3>Histórico de atendimento</h3><button id="history-more" class="quiet history-more" type="button" hidden>Carregar mensagens anteriores</button><div id="history" class="history"></div>
+        <h3 class="history-heading">Histórico de atendimento</h3><button id="history-more" class="quiet history-more" type="button" hidden>Carregar mensagens anteriores</button><div id="history" class="history"></div>
       </div>
       <footer id="detail-footer" class="modal-footer ticket-footer">
         <div class="ticket-action-bar"><div id="detail-actions"></div><div id="detail-assignment"></div></div>
