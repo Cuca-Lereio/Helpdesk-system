@@ -6,6 +6,31 @@
 
 Sistema web de gestão de chamados de suporte técnico, com controle de acesso por perfil, acompanhamento do ciclo de atendimento e indicadores operacionais. A aplicação reúne uma API REST em Python e uma interface web responsiva, com persistência local em SQLite.
 
+## Demonstração visual
+
+Referências de design ilustrativas, geradas com dados fictícios. Não são capturas do sistema em execução e podem apresentar diferenças em relação à versão atual.
+
+### Visão geral
+
+![Referência visual do dashboard](docs/visuals/dashboard.webp)
+
+<details>
+<summary>Mais referências de interface</summary>
+
+### Gestão de chamados
+
+![Referência visual da listagem de chamados](docs/visuals/chamados.webp)
+
+### Histórico de atendimento
+
+![Referência visual dos detalhes de um chamado](docs/visuals/atendimento.webp)
+
+### Administração de usuários
+
+![Referência visual da administração de usuários](docs/visuals/usuarios.webp)
+
+</details>
+
 ## Funcionalidades
 
 | Módulo | Recursos |
