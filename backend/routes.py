@@ -1,0 +1,252 @@
+"""REST endpoints for the HelpDesk."""
+import csv
+import io
+import secrets
+import time
+from collections import defaultdict, deque
+from threading import Lock
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials
+from fastapi.responses import Response
+from sqlalchemy import select, update, delete, or_
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .db import User, Ticket, History, LoginSession, now
+from .security import (hash_password, verify_password, token_hash, current_user,
+                       admin_user, get_db, bearer)
+from .schemas import Login, UserCreate, TicketCreate, Assignment, StatusChange, Comment
+
+router = APIRouter(prefix="/api")
+DUMMY_HASH = "00" * 16 + ":" + "00" * 32
+STATUSES = ("open", "in_progress", "resolved", "closed")
+TRANSITIONS = {"in_progress": {"resolved"}, "resolved": {"closed", "in_progress"},
+               "closed": set(), "open": set()}
+
+
+def user_data(user):
+    return {k: getattr(user, k) for k in ("id", "username", "name", "department", "role")}
+
+
+def scope(user):
+    if user.role == "admin":
+        return True
+    if user.role == "technician":
+        return or_(Ticket.requester_id == user.id, Ticket.assignee_id == user.id,
+                   Ticket.assignee_id.is_(None))
+    return Ticket.requester_id == user.id
+
+
+def get_ticket(db, user, ticket_id):
+    ticket = db.scalar(select(Ticket).where(Ticket.id == ticket_id, scope(user)))
+    if not ticket:
+        raise HTTPException(404, "Chamado não encontrado.")
+    return ticket
+
+
+def ticket_data(db, t):
+    requester = db.get(User, t.requester_id)
+    assignee = db.get(User, t.assignee_id) if t.assignee_id else None
+    return {**{k: getattr(t, k) for k in ("id", "title", "description", "category",
+              "priority", "status", "requester_id", "assignee_id", "created_at", "updated_at")},
+            "requester": requester.name, "department": requester.department,
+            "assignee": assignee.name if assignee else None}
+
+
+def record(db, ticket_id, user, kind, message):
+    db.add(History(ticket_id=ticket_id, author_id=user.id, kind=kind, message=message))
+
+
+def can_manage(user, ticket):
+    return user.role == "admin" or (user.role == "technician" and ticket.assignee_id == user.id)
+
+
+class LoginLimiter:
+    """Small per-process IP rate limiter for local/single-worker deployment."""
+    def __init__(self):
+        self.attempts = defaultdict(deque)
+        self.lock = Lock()
+
+    def check(self, ip):
+        now_time = time.monotonic()
+        with self.lock:
+            for key in list(self.attempts):
+                q = self.attempts[key]
+                while q and now_time - q[0] >= 60:
+                    q.popleft()
+                if not q:
+                    del self.attempts[key]
+            if ip not in self.attempts and len(self.attempts) >= 4096:
+                raise HTTPException(429, "Tente novamente em instantes.")
+            q = self.attempts[ip]
+            if len(q) >= 10:
+                raise HTTPException(429, "Muitas tentativas. Aguarde um minuto.")
+            q.append(now_time)
+
+
+@router.post("/auth/login")
+def login(payload: Login, request: Request, db: Session = Depends(get_db)):
+    request.app.state.limiter.check(request.client.host if request.client else "local")
+    user = db.scalar(select(User).where(User.username == payload.username.lower()))
+    valid = verify_password(payload.password, user.password_hash if user else DUMMY_HASH)
+    if not user or not valid:
+        raise HTTPException(401, "Usuário ou senha incorretos.")
+    token = secrets.token_urlsafe(32)
+    timestamp = int(time.time())
+    db.execute(delete(LoginSession).where(LoginSession.expires_at <= timestamp))
+    db.add(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=timestamp + 8 * 3600))
+    db.commit()
+    return {"token": token, "user": user_data(user)}
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+           db: Session = Depends(get_db), user: User = Depends(current_user)):
+    db.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash(credentials.credentials)))
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/me")
+def me(user: User = Depends(current_user)):
+    return user_data(user)
+
+
+@router.get("/users")
+def users(db: Session = Depends(get_db), user: User = Depends(admin_user)):
+    return [user_data(u) for u in db.scalars(select(User).order_by(User.name))]
+
+
+@router.post("/users", status_code=201)
+def create_user(payload: UserCreate, db: Session = Depends(get_db), user: User = Depends(admin_user)):
+    new = User(username=payload.username.lower(), name=payload.name, department=payload.department,
+               role=payload.role, password_hash=hash_password(payload.password))
+    db.add(new)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Nome de usuário já utilizado.") from None
+    return user_data(new)
+
+
+@router.get("/tickets")
+def tickets(status: str | None = None, priority: str | None = None,
+            db: Session = Depends(get_db), user: User = Depends(current_user)):
+    stmt = select(Ticket).where(scope(user))
+    if status:
+        stmt = stmt.where(Ticket.status == status)
+    if priority:
+        stmt = stmt.where(Ticket.priority == priority)
+    return [ticket_data(db, t) for t in db.scalars(stmt.order_by(Ticket.id.desc()))]
+
+
+@router.post("/tickets", status_code=201)
+def create_ticket(payload: TicketCreate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    t = Ticket(**payload.model_dump(), requester_id=user.id, status="open")
+    db.add(t)
+    db.flush()
+    record(db, t.id, user, "created", "Chamado aberto.")
+    db.commit()
+    return ticket_data(db, t)
+
+
+@router.get("/dashboard")
+def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    counts = dict.fromkeys(STATUSES, 0)
+    categories = dict.fromkeys(("software", "hardware", "network", "access", "other"), 0)
+    for status, category in db.execute(select(Ticket.status, Ticket.category).where(scope(user))):
+        counts[status] += 1
+        categories[category] += 1
+    return {"counts": counts, "categories": categories, "total": sum(counts.values())}
+
+
+def csv_cell(value):
+    # Prevent spreadsheet formulas from being evaluated when opening the export.
+    value = "" if value is None else str(value)
+    if value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
+@router.get("/tickets/export.csv")
+def export_tickets(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(["ID", "Título", "Categoria", "Prioridade", "Status", "Solicitante", "Setor", "Técnico", "Abertura"])
+    for t in db.scalars(select(Ticket).where(scope(user)).order_by(Ticket.id)):
+        row = ticket_data(db, t)
+        writer.writerow([csv_cell(row[k]) for k in ("id", "title", "category", "priority", "status",
+                         "requester", "department", "assignee", "created_at")])
+    return Response("\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="chamados.csv"'})
+
+
+@router.get("/tickets/{ticket_id}")
+def detail(ticket_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    t = get_ticket(db, user, ticket_id)
+    result = ticket_data(db, t)
+    result["history"] = [{"id": h.id, "author": db.get(User, h.author_id).name, "kind": h.kind,
+                          "message": h.message, "created_at": h.created_at}
+                         for h in db.scalars(select(History).where(History.ticket_id == t.id).order_by(History.id))]
+    return result
+
+
+@router.post("/tickets/{ticket_id}/assign")
+def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if user.role not in ("admin", "technician"):
+        raise HTTPException(403, "Somente a equipe técnica pode assumir chamados.")
+    t = get_ticket(db, user, ticket_id)
+    if user.role == "technician" and payload.technician_id not in (None, user.id):
+        raise HTTPException(403, "Você só pode assumir chamados para si.")
+    target_id = payload.technician_id if user.role == "admin" else user.id
+    target = db.get(User, target_id) if target_id else None
+    if not target or target.role != "technician":
+        raise HTTPException(400, "Selecione um técnico válido.")
+    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == "open",
+                         Ticket.assignee_id.is_(None)).values(assignee_id=target.id,
+                         status="in_progress", updated_at=now()))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "O chamado já foi atribuído ou não está aberto.")
+    record(db, t.id, user, "assigned", "Atendimento atribuído a " + target.name + ".")
+    db.commit()
+    db.refresh(t)
+    return ticket_data(db, t)
+
+
+@router.patch("/tickets/{ticket_id}/status")
+def change_status(ticket_id: int, payload: StatusChange, db: Session = Depends(get_db),
+                  user: User = Depends(current_user)):
+    t = get_ticket(db, user, ticket_id)
+    if not can_manage(user, t):
+        raise HTTPException(403, "Sem permissão para alterar o status.")
+    previous = t.status
+    if payload.status not in TRANSITIONS[previous]:
+        raise HTTPException(409, "Transição de status inválida.")
+    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == previous)
+                         .values(status=payload.status, updated_at=now()))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "O chamado foi atualizado. Recarregue.")
+    labels = {"in_progress": "Em atendimento", "resolved": "Resolvido", "closed": "Encerrado"}
+    record(db, t.id, user, "status", "Status: " + labels[payload.status] + ".")
+    db.commit()
+    db.refresh(t)
+    return ticket_data(db, t)
+
+
+@router.post("/tickets/{ticket_id}/comments", status_code=201)
+def comment(ticket_id: int, payload: Comment, db: Session = Depends(get_db),
+            user: User = Depends(current_user)):
+    t = get_ticket(db, user, ticket_id)
+    if t.requester_id != user.id and not can_manage(user, t):
+        raise HTTPException(403, "Sem permissão para comentar neste chamado.")
+    if t.status == "closed":
+        raise HTTPException(409, "Chamado encerrado.")
+    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status != "closed")
+                         .values(updated_at=now()))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "Chamado encerrado.")
+    record(db, t.id, user, "comment", payload.message)
+    db.commit()
+    return {"message": "Comentário registrado."}
