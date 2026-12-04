@@ -45,14 +45,15 @@ function resetSession() {
   $("login-form").reset(); $("user-form").reset(); $("ticket-form").reset(); $("comment-form").reset();
   for (const id of ["ticket-list","recent","user-list","history","detail-actions","category-chart"]) $(id).replaceChildren();
   $("detail-title").textContent = ""; $("detail-description").textContent = "";
+  $("detail-assignment").replaceChildren(); $("detail-status").replaceChildren();
   notify("");
 }
 async function api(path, options={}) {
   const headers = new Headers(options.headers || {});
   const active = token;
-  if (active) headers.set("Authorization", "Bearer " + active);
+  headers.set("X-HelpDesk-Request", "1");
   if (options.body) headers.set("Content-Type", "application/json");
-  const r = await fetch("/api" + path, {...options, headers, cache:"no-store"});
+  const r = await fetch("/api" + path, {...options, headers, credentials:"same-origin", cache:"no-store"});
   if (!r.ok) {
     if (r.status === 401 && active && token === active) { resetSession(); $("login-error").textContent = "Sessão encerrada. Entre novamente."; }
     let d;
@@ -80,24 +81,27 @@ async function withForm(form, fn, errorId) {
   catch(e) { if(errorId) $(errorId).textContent = e.message; else notify(e.message,true); }
   finally { busy--; b.disabled = false; }
 }
+async function enterSession(account){
+  token = Symbol("session"); user = account;
+  $("login-form").reset(); $("login-error").textContent="";
+  $("account-name").textContent = user.name;
+  $("account-role").textContent = labels[user.role];
+  $("greeting").textContent = "Olá, " + user.name + ".";
+  $("users-nav").hidden = user.role !== "admin";
+  $("login-screen").hidden = true; $("app").hidden = false;
+  showPage("dashboard");
+  try { await refresh(); } catch(err) { notify(err.message,true); }
+}
 $("login-form").addEventListener("submit", e => {
   e.preventDefault();
   withForm(e.currentTarget, async () => {
     const data = await send("/auth/login",values($("login-form")));
-    token = data.token; user = data.user;
-    $("login-form").reset(); $("account-name").textContent = user.name;
-    $("account-role").textContent = labels[user.role];
-    $("greeting").textContent = "Olá, " + user.name + ".";
-    $("users-nav").hidden = user.role !== "admin";
-    $("login-screen").hidden = true; $("app").hidden = false;
-    showPage("dashboard");
-    try { await refresh(); } catch(err) { notify(err.message,true); }
+    await enterSession(data.user);
   },"login-error");
 });
 $("logout").addEventListener("click", async () => {
-  try { await api("/auth/logout",{method:"POST"}); }
-  catch(e) { $("login-error").textContent = e.message; }
-  finally { resetSession(); }
+  try { await api("/auth/logout",{method:"POST"}); resetSession(); }
+  catch(e) { if(e.status===401)resetSession(); else notify("Não foi possível encerrar a sessão. Tente novamente.",true); }
 });
 document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => showPage(b.dataset.page)));
 document.querySelectorAll(".new-ticket").forEach(b => b.addEventListener("click", () => {
@@ -143,7 +147,7 @@ function renderUsers(){
     const row=node("div",undefined,"user-row"),copy=node("div");
     copy.append(node("strong",u.name),node("small",u.username+" · "+u.department));
     const controls=node("div",undefined,"user-controls");
-    controls.append(pill(u.role),button("Editar",()=>openUserEditor(u.id)));
+    controls.append(pill(u.role),button(u.id===user.id?"Meu perfil":"Editar",()=>openUserEditor(u.id)));
     row.append(copy,controls);list.append(row);
   }
 }
@@ -156,6 +160,8 @@ function openUserEditor(id){
   editingUser=id;
   for(const k of ["name","username","department","role"])form.elements[k].value=target[k];
   form.elements.role.disabled=id===user.id;
+  $("role-locked").hidden=id!==user.id;
+  $("edit-user-title").textContent=id===user.id?"Meu perfil":"Editar usuário";
   $("edit-user-error").textContent="";
   $("edit-user-dialog").showModal();
 }
@@ -234,7 +240,7 @@ $("user-form").addEventListener("submit",e=>{
 });
 $("export").addEventListener("click",async()=>{
   try{
-    const r=await fetch("/api/tickets/export.csv",{headers:{Authorization:"Bearer "+token}});
+    const r=await fetch("/api/tickets/export.csv",{credentials:"same-origin",cache:"no-store"});
     if(!r.ok) throw new Error("Não foi possível exportar.");
     const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="chamados.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){notify(e.message,true);}
@@ -245,6 +251,19 @@ $("detail-dialog").addEventListener("close",()=>{
   $("comment-form").reset();
 });
 
+function confirmAction(title,message,accept,style="danger"){
+  const dialog=$("confirm-dialog");
+  if(dialog.open)return Promise.resolve(false);
+  $("confirm-title").textContent=title;
+  $("confirm-message").textContent=message;
+  const yes=$("confirm-yes");
+  yes.textContent=accept; yes.className="quiet "+style;
+  dialog.returnValue="cancel";
+  return new Promise(resolve=>{
+    dialog.addEventListener("close",()=>resolve(dialog.returnValue==="confirm"),{once:true});
+    dialog.showModal();
+  });
+}
 async function openDetail(id,{background=false}={}){
   const dialog=$("detail-dialog");
   if(!token || !user || (background && (!dialog.open || selected!==id))) return;
@@ -319,18 +338,19 @@ async function openDetail(id,{background=false}={}){
       }));
     }
     assignmentControls.append(button("Remover responsável",async()=>{
-      if(window.confirm("Remover o técnico e devolver o chamado à fila de abertos?")){
+      if(await confirmAction("Remover responsável","O chamado voltará à fila de abertos. O histórico será preservado.","Remover responsável") && token===active && selected===id){
         await action("/assignment",{technician_id:null},"PATCH");
       }
-    }));
+    },"quiet danger"));
   }
   if(canManage){
     const transitions={in_progress:["resolved"],resolved:["closed","in_progress"]};
     const actionLabels={resolved:"Marcar como resolvido",closed:"Encerrar chamado",in_progress:"Reabrir atendimento"};
     for(const s of transitions[t.status] || []) statusControls.append(button(actionLabels[s],async()=>{
-      if(s==="closed" && !window.confirm("Encerrar este chamado? O histórico será preservado."))return;
+      if(s==="closed" && !(await confirmAction("Encerrar chamado","O atendimento será finalizado. O histórico será preservado.","Encerrar chamado")))return;
+      if(token!==active || selected!==id)return;
       await action("/status",{status:s},"PATCH");
-    }));
+    },"quiet "+({closed:"danger",resolved:"positive",in_progress:"warning"}[s] || "")));
   }
   if(statusControls.childElementCount)actions.append(node("h3","Alterar status","action-heading"),statusControls);
   if(assignmentControls.childElementCount)assignment.append(node("h3","Responsável pelo atendimento","action-heading"),assignmentControls);
@@ -360,3 +380,15 @@ $("comment-form").addEventListener("submit",e=>{
     if(token===active && selected===id && $("detail-dialog").open)await openDetail(id);
   },"detail-error");
 });
+
+async function restoreSession(){
+  const submit=$("login-form").querySelector('[type="submit"]');
+  submit.disabled=true;
+  try{
+    const account=await api("/me");
+    await enterSession(account);
+  } catch(e){
+    if(e.status!==401)$("login-error").textContent="Não foi possível restaurar a sessão. Tente entrar novamente.";
+  } finally {submit.disabled=false;}
+}
+void restoreSession();
