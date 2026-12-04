@@ -9,6 +9,7 @@ const labels = {
 let token = null, user = null, allTickets = [], allUsers = [], selected = null;
 const SYNC_INTERVAL = 5000;
 let editingUser = null;
+let notificationsSnapshot = null;
 let busy = 0, polling = false, refreshRevision = 0, detailRevision = 0, detailPending = 0;
 let dashboardSnapshot = null, detailActionsSnapshot = null, historySnapshot = null;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -40,6 +41,7 @@ function resetSession() {
   $("edit-user-form").reset();
   refreshRevision++; detailRevision++;
   dashboardSnapshot = null; detailActionsSnapshot = null; historySnapshot = null;
+  notificationsSnapshot = null; $("notification-list").replaceChildren(); $("notification-count").hidden = true;
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
   $("app").hidden = true; $("login-screen").hidden = false;
   $("login-form").reset(); $("user-form").reset(); $("ticket-form").reset(); $("comment-form").reset();
@@ -147,20 +149,48 @@ function renderUsers(){
     const row=node("div",undefined,"user-row"),copy=node("div");
     copy.append(node("strong",u.name),node("small",u.username+" · "+u.department));
     const controls=node("div",undefined,"user-controls");
-    controls.append(pill(u.role),button(u.id===user.id?"Meu perfil":"Editar",()=>openUserEditor(u.id)));
+    controls.append(pill(u.role));
+    if(u.active===false){
+      controls.append(node("span","Desativado","pill closed"),button("Reativar",()=>changeAccountAccess(u.id,true)));
+    }else{
+      controls.append(button(u.id===user.id?"Meu perfil":"Editar",()=>openUserEditor(u.id)));
+      if(u.id!==user.id)controls.append(button("Desativar",()=>changeAccountAccess(u.id,false),"quiet danger"));
+    }
     row.append(copy,controls);list.append(row);
   }
 }
+async function changeAccountAccess(id,activate){
+  const target=allUsers.find(u=>u.id===id);
+  if(!target || !user || user.role!=="admin" || id===user.id)return;
+  const active=token;
+  const accepted=await confirmAction(activate?"Reativar usuário":"Desativar usuário",
+    activate?"Restaurar o acesso de "+target.name+"?":"Bloquear o acesso de "+target.name+"? Chamados não encerrados atribuídos a essa conta voltarão à fila. O histórico será mantido.",
+    activate?"Reativar usuário":"Desativar usuário",activate?"positive":"danger");
+  if(!accepted || token!==active)return;
+  busy++;
+  try{
+    const result=activate?await send("/users/"+id+"/reactivate",{}):await api("/users/"+id,{method:"DELETE"});
+    if(token!==active)return;
+    if($("edit-user-dialog").open)$("edit-user-dialog").close();
+    notify(activate?"Usuário reativado.":"Usuário desativado. Chamados devolvidos à fila: "+result.released+".");
+    await refresh();
+  }catch(e){
+    if($("edit-user-dialog").open)$("edit-user-error").textContent=e.message;
+    else notify(e.message,true);
+  }finally{busy--;}
+}
+$("deactivate-user").addEventListener("click",()=>changeAccountAccess(editingUser,false));
 function openUserEditor(id){
   if(!user || user.role!=="admin")return;
   const target=allUsers.find(u=>u.id===id);
-  if(!target)return;
+  if(!target || target.active===false)return;
   const form=$("edit-user-form");
   form.reset();
   editingUser=id;
   for(const k of ["name","username","department","role"])form.elements[k].value=target[k];
   form.elements.role.disabled=id===user.id;
   $("role-locked").hidden=id!==user.id;
+  $("deactivate-user").hidden=id===user.id;
   $("edit-user-title").textContent=id===user.id?"Meu perfil":"Editar usuário";
   $("edit-user-error").textContent="";
   $("edit-user-dialog").showModal();
@@ -197,7 +227,7 @@ $("edit-user-form").addEventListener("submit",e=>{
 async function refresh({background=false}={}){
   if (!token || !user) return;
   const active = token, revision = ++refreshRevision;
-  const [tickets,dash,users]=await Promise.all([api("/tickets"),api("/dashboard"),user.role==="admin"?api("/users"):Promise.resolve([])]);
+  const [tickets,dash,users,notifications]=await Promise.all([api("/tickets"),api("/dashboard"),user.role==="admin"?api("/users"):Promise.resolve([]),api("/notifications")]);
   if(token!==active || revision!==refreshRevision || (background && busy)) return;
   const ticketsChanged = !same(tickets,allTickets);
   const usersChanged = !same(users,allUsers);
@@ -206,8 +236,46 @@ async function refresh({background=false}={}){
   if(ticketsChanged || !document.querySelector("#ticket-list tr")) renderTickets();
   if(ticketsChanged || dashboardChanged) renderDashboard(dash);
   if(usersChanged) renderUsers();
+  renderNotifications(notifications);
 }
 
+function renderNotifications(data){
+  if(same(data,notificationsSnapshot))return;
+  notificationsSnapshot=data;
+  const count=$("notification-count");
+  count.textContent=data.unread>99?"99+":String(data.unread);
+  count.hidden=!data.unread;
+  $("notification-bell").setAttribute("aria-label","Notificações: "+data.unread+" não lidas");
+  $("read-all-notifications").disabled=!data.unread;
+  const list=$("notification-list");list.replaceChildren();
+  if(!data.items.length)list.append(node("p","Nenhuma resposta recebida.","empty"));
+  for(const n of data.items){
+    const item=button("",async()=>{
+      const active=token;
+      busy++;
+      try{
+        await send("/notifications/"+n.id+"/read",{});
+        if(token!==active)return;
+        $("notification-dialog").close();
+        await openDetail(n.ticket_id);
+        await refresh();
+      }finally{busy--;}
+    },"notification-item"+(n.unread?" unread":""));
+    item.append(node("strong","#"+n.ticket_id+" · "+n.title),node("span",n.author+": "+n.message),
+      node("small",new Date(n.created_at).toLocaleString("pt-BR")+(n.unread?" · Nova resposta":"")));
+    list.append(item);
+  }
+}
+$("notification-bell").addEventListener("click",async()=>{
+  $("notification-dialog").showModal();
+  try{await refresh();}catch(e){if(token)notify(e.message,true);}
+});
+$("read-all-notifications").addEventListener("click",async()=>{
+  busy++;
+  try{await send("/notifications/read-all",{});await refresh();}
+  catch(e){notify(e.message,true);}
+  finally{busy--;}
+});
 async function sync(){
   if(!token || !user || polling || busy || document.hidden) return;
   polling = true;
@@ -296,7 +364,7 @@ async function openDetail(id,{background=false}={}){
   const actions=$("detail-actions"), assignment=$("detail-assignment");
   $("detail-status").replaceChildren(node("span","Status atual: "),pill(t.status));
   const canManage=user.role==="admin" || (user.role==="technician"&&t.assignee_id===user.id);
-  const technicians=allUsers.filter(u=>u.role==="technician");
+  const technicians=allUsers.filter(u=>u.role==="technician" && u.active!==false);
   const actionState=[t.id,t.status,t.assignee_id,canManage,user.role,technicians.map(u=>[u.id,u.name])];
   const action=async(path,data,method="POST")=>{
     busy++;
