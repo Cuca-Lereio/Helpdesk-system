@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
   <title>HelpDesk | Central de suporte</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=0.2.3">
-  <script src="/assets/app.js?v=0.2.3" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=0.2.4">
+  <script src="/assets/app.js?v=0.2.4" defer></script>
 </head>
 <body>
   <main id="login-screen" class="login-screen">
@@ -34,7 +34,7 @@
         <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
         <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.2.3</small></div>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.2.4</small></div>
     </aside>
     <main class="workspace">
       <header class="topbar">
@@ -81,7 +81,7 @@
     <p id="detail-meta" class="muted"></p><p id="detail-description" class="description"></p>
     <div id="detail-status" class="detail-status"></div><div id="detail-actions"></div><div id="detail-assignment"></div><p id="detail-error" class="error" role="alert"></p>
     <h3>Histórico de atendimento</h3><div id="history" class="history"></div>
-    <form id="comment-form"><label>Adicionar comentário<textarea name="message" rows="3" maxlength="2000" aria-describedby="comment-shortcuts" required></textarea></label><p id="comment-shortcuts" class="comment-shortcuts"><kbd>Enter</kbd> envia <span aria-hidden="true">·</span> <kbd>Shift</kbd> + <kbd>Enter</kbd> quebra a linha</p><button class="primary" type="submit">Enviar comentário</button></form>
+    <form id="comment-form"><label>Adicionar comentário<textarea name="message" rows="3" maxlength="2000" required></textarea></label><button class="primary" type="submit">Enviar comentário</button></form>
     </div>
   </dialog>
   <dialog id="edit-user-dialog">
