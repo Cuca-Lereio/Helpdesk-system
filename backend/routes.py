@@ -8,14 +8,14 @@ from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
-from fastapi.responses import Response
+from fastapi.responses import Response, JSONResponse
 from sqlalchemy import select, update, delete, or_, exists
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from .db import User, Ticket, History, LoginSession, now
 from .security import (hash_password, verify_password, token_hash, current_user,
-                       admin_user, get_db, bearer)
+                       admin_user, get_db, session_token, SESSION_COOKIE, SESSION_SECONDS)
 from .schemas import Login, UserCreate, UserUpdate, TicketCreate, Assignment, AssignmentChange, StatusChange, Comment
 
 router = APIRouter(prefix="/api")
@@ -93,23 +93,35 @@ def login(payload: Login, request: Request, db: Session = Depends(get_db)):
     valid = verify_password(payload.password, verified_hash)
     if not user or not valid:
         raise HTTPException(401, "Usuário ou senha incorretos.")
+    browser = request.headers.get("X-HelpDesk-Request") == "1"
+    if browser and request.headers.get("Sec-Fetch-Site") == "cross-site":
+        raise HTTPException(403, "Origem da solicitação não autorizada.")
     token = secrets.token_urlsafe(32)
     timestamp = int(time.time())
     db.execute(delete(LoginSession).where(LoginSession.expires_at <= timestamp))
     db.refresh(user)
     if user.password_hash != verified_hash or user.username != payload.username.lower():
         raise HTTPException(401, "Usuário ou senha incorretos.")
-    db.add(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=timestamp + 8 * 3600))
+    db.add(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=timestamp + SESSION_SECONDS))
     db.commit()
-    return {"token": token, "user": user_data(user)}
+    if not browser:
+        return {"token": token, "user": user_data(user)}
+    response = JSONResponse({"user": user_data(user)})
+    # Only the explicitly local HTTP origin may use a non-Secure cookie.
+    local_http = request.url.scheme == "http" and request.url.hostname in ("127.0.0.1", "localhost", "::1")
+    response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                        secure=not local_http, samesite="strict", path="/api")
+    return response
 
 
 @router.post("/auth/logout", status_code=204)
-def logout(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+def logout(token: str | None = Depends(session_token),
            db: Session = Depends(get_db), user: User = Depends(current_user)):
-    db.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash(credentials.credentials)))
+    db.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash(token)))
     db.commit()
-    return Response(status_code=204)
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/api", httponly=True, samesite="strict")
+    return response
 
 
 @router.get("/me")
