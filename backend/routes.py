@@ -35,7 +35,7 @@ def scope(user):
         return True
     if user.role == "technician":
         return or_(Ticket.requester_id == user.id, Ticket.assignee_id == user.id,
-                   Ticket.assignee_id.is_(None))
+                   (Ticket.assignee_id.is_(None) & (Ticket.status == "open")))
     return Ticket.requester_id == user.id
 
 
@@ -526,15 +526,26 @@ def change_status(ticket_id: int, payload: StatusChange, db: Session = Depends(g
     if not can_manage(user, t):
         raise HTTPException(403, "Sem permissão para alterar o status.")
     previous = t.status
-    if payload.status not in TRANSITIONS[previous]:
+    if payload.expected_status is not None and payload.expected_status != previous:
+        raise HTTPException(409, "O chamado foi atualizado. Recarregue antes de continuar.")
+    administrative_close = (user.role == "admin" and payload.status == "closed"
+                            and previous in ("open", "in_progress"))
+    if not administrative_close and payload.status not in TRANSITIONS[previous]:
         raise HTTPException(409, "Transição de status inválida.")
+    if administrative_close and not payload.reason:
+        raise HTTPException(422, "Informe a justificativa do encerramento.")
+    if payload.reason is not None and payload.status != "closed":
+        raise HTTPException(422, "A justificativa é exclusiva do encerramento.")
     changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == previous,
                          Ticket.assignee_id == t.assignee_id)
                          .values(status=payload.status, updated_at=now()))
     if changed.rowcount != 1:
         raise HTTPException(409, "O chamado foi atualizado. Recarregue.")
     labels = {"in_progress": "Em atendimento", "resolved": "Resolvido", "closed": "Encerrado"}
-    record(db, t.id, user, "status", "Status: " + labels[payload.status] + ".")
+    message = "Status: " + labels[payload.status] + "."
+    if payload.reason:
+        message += " Justificativa: " + payload.reason
+    record(db, t.id, user, "status", message)
     db.commit()
     db.refresh(t)
     return ticket_data(db, t)

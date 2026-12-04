@@ -5,7 +5,7 @@ Sistema web de gerenciamento de chamados e suporte técnico, desenvolvido em Pyt
 ## Funcionalidades
 
 - Autenticação com sessão de oito horas, restaurada ao recarregar a página, e três perfis de acesso: funcionário, técnico e administrador.
-- Abertura, atribuição, transferência e remoção de responsáveis.
+- Abertura, atribuição, transferência e remoção de responsáveis; encerramento rápido na listagem e encerramento administrativo direto com justificativa quando não resolvido.
 - Atualização automática do painel e dos chamados a cada cinco segundos, enquanto a aba está ativa.
 - Prioridades, categorias, histórico de comentários e status.
 - Dashboard com indicadores, filtros e exportação CSV.
@@ -68,7 +68,7 @@ docs/
 
 ## Estado do projeto
 
-Versão 0.3.0, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
+Versão 0.3.1, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
 
 Licença MIT.
 

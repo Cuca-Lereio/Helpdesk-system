@@ -15,10 +15,11 @@ flowchart LR
 | Operação | Funcionário | Técnico | Administrador |
 | --- | --- | --- | --- |
 | Abrir chamado | Sim | Sim | Sim |
-| Consultar | Próprios | Próprios, livres e atribuídos a si | Todos |
+| Consultar | Próprios | Próprios, abertos sem responsável e atribuídos a si | Todos |
 | Assumir | Não | Sim | Atribui a um técnico |
 | Trocar ou remover responsável | Não | Não | Sim, exceto chamados encerrados |
 | Alterar status | Não | Chamados atribuídos a si | Sim |
+| Encerrar | Não | Resolvidos atribuídos a si | Qualquer não encerrado; justificativa obrigatória se não resolvido |
 | Comentar | Próprios | Próprios ou atribuídos a si | Todos |
 | Cadastrar, editar, desativar e reativar usuários | Não | Não | Sim |
 
@@ -35,10 +36,12 @@ stateDiagram-v2
     EmAtendimento --> Aberto: remoção do responsável
     Resolvido --> Aberto: remoção do responsável
     Resolvido --> Encerrado
+    Aberto --> Encerrado: administrador com justificativa
+    EmAtendimento --> Encerrado: administrador com justificativa
     Encerrado --> [*]
 ```
 
-Ao remover o responsável, o chamado retorna à fila de abertos. A transferência mantém o status atual e registra a mudança no histórico. Chamados encerrados não podem ser reatribuídos.
+Ao remover o responsável, o chamado retorna à fila de abertos. A transferência mantém o status atual e registra a mudança no histórico. Chamados encerrados não podem ser reatribuídos. O administrador pode encerrar diretamente um chamado aberto ou em atendimento mediante justificativa obrigatória, registrada no histórico junto com o autor da ação. O técnico responsável só encerra chamados resolvidos. Chamados encerrados sem responsável não entram na fila de técnicos, mantendo acesso ao solicitante e administradores. O encerramento é confirmado tanto na listagem quanto nos detalhes.
 
 ## Segurança
 

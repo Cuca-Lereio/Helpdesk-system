@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
   <title>HelpDesk | Central de suporte</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=0.3.0">
-  <script src="/assets/app.js?v=0.3.0" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=0.3.1">
+  <script src="/assets/app.js?v=0.3.1" defer></script>
 </head>
 <body>
   <main id="login-screen" class="login-screen">
@@ -34,7 +34,7 @@
         <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
         <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.3.0</small></div>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.3.1</small></div>
     </aside>
     <main class="workspace">
       <header class="topbar">
@@ -116,6 +116,19 @@
     <form method="dialog" class="confirm-actions">
       <button class="quiet" value="cancel" autofocus>Cancelar</button>
       <button class="quiet danger" id="confirm-yes" value="confirm">Confirmar</button>
+    </form>
+  </dialog>
+  <dialog id="ticket-close-dialog" aria-labelledby="ticket-close-title">
+    <h2 id="ticket-close-title">Encerrar chamado</h2>
+    <p id="ticket-close-message" class="muted"></p>
+    <form method="dialog" id="ticket-close-form">
+      <label for="ticket-close-reason"><span id="ticket-close-reason-label">Justificativa</span></label>
+      <textarea id="ticket-close-reason" rows="4" maxlength="1000" placeholder="Motivo do encerramento"></textarea>
+      <p id="ticket-close-error" class="error" role="alert"></p>
+      <div class="confirm-actions">
+        <button class="quiet" type="button" id="ticket-close-cancel" autofocus>Cancelar</button>
+        <button class="quiet danger" type="submit" value="confirm">Encerrar chamado</button>
+      </div>
     </form>
   </dialog>
   <dialog id="notification-dialog" class="modal-shell" aria-labelledby="notification-title">

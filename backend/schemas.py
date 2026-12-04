@@ -49,6 +49,8 @@ class AssignmentChange(Payload):
 
 class StatusChange(Payload):
     status: Status
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)] | None = None
+    expected_status: Status | None = None
 
 
 class Comment(Payload):
