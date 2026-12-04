@@ -1,2 +1,70 @@
-# Helpdesk-system
-Sistema web de gerenciamento de chamados e suporte técnico.
+# HelpDesk
+
+Sistema web de gerenciamento de chamados e suporte técnico, desenvolvido em Python com FastAPI e SQLite.
+
+## Funcionalidades
+
+- Autenticação e três perfis de acesso: funcionário, técnico e administrador.
+- Abertura, atribuição e acompanhamento de chamados.
+- Prioridades, categorias, histórico de comentários e status.
+- Dashboard com indicadores, filtros e exportação CSV.
+- Cadastro de usuários pela administração.
+- Interface responsiva e documentação interativa da API.
+
+## Tecnologias
+
+Python · FastAPI · SQLAlchemy · SQLite · HTML · CSS · JavaScript
+
+## Execução local
+
+Requisitos: Python 3.11 ou superior e Git.
+
+No PowerShell:
+
+```powershell
+git clone https://github.com/Cuca-Lereio/Helpdesk-system.git
+cd Helpdesk-system
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m backend.bootstrap
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+O comando de inicialização solicita nome, usuário e senha do primeiro administrador. Não há credenciais padrão. Após entrar, cadastre os técnicos e funcionários na área de usuários.
+
+- Aplicação: http://127.0.0.1:8000
+- API: http://127.0.0.1:8000/docs
+
+O banco é criado automaticamente em `data/helpdesk.sqlite3`. A variável de ambiente `HELPDESK_DB` permite alterar esse caminho.
+
+## Testes
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+## Estrutura
+
+```text
+backend/
+  main.py        # aplicação e interface
+  db.py          # modelos e persistência
+  security.py    # autenticação e permissões
+  schemas.py     # validação de dados
+  routes.py      # API REST
+  bootstrap.py   # primeiro administrador
+frontend/
+  index.html
+  assets/
+tests/
+docs/
+```
+
+[Arquitetura e regras de acesso](docs/architecture.md)
+
+## Estado do projeto
+
+Versão inicial para execução local. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
+
+Licença MIT.

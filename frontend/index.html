@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <title>HelpDesk | Central de suporte</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <main id="login-screen" class="login-screen">
+    <section class="login-card">
+      <div class="brand"><span class="mark">HD</span><strong>HelpDesk<span class="accent">.</span></strong></div>
+      <p class="eyebrow">CENTRAL DE SUPORTE</p>
+      <h1>Bem-vindo de volta.</h1>
+      <p class="muted">Acesse sua conta para acompanhar e atender chamados.</p>
+      <form id="login-form">
+        <label>Usuário<input name="username" autocomplete="username" required maxlength="64"></label>
+        <label>Senha<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+        <button class="primary" type="submit">Entrar no sistema</button>
+        <p class="error" id="login-error" role="alert"></p>
+      </form>
+      <p class="footnote">Acesso reservado aos usuários cadastrados.</p>
+    </section>
+    <aside class="login-aside"><p class="eyebrow">SUPORTE ORGANIZADO</p><h2>Do chamado à solução.</h2><p>Centralize solicitações, acompanhe atendimentos e organize a rotina da equipe de TI.</p><div class="aside-line"></div><p>HELPDESK / 01</p></aside>
+  </main>
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="mark">HD</span><strong>HelpDesk<span class="accent">.</span></strong></div>
+      <p class="nav-label">ESPAÇO DE TRABALHO</p>
+      <nav aria-label="Menu principal">
+        <button class="nav-button active" data-page="dashboard">▦ <span>Visão geral</span></button>
+        <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
+        <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
+      </nav>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.1.0</small></div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar">
+        <div><span class="eyebrow">ÁREA DE TRABALHO</span><h1 id="page-title">Visão geral</h1></div>
+        <div class="account"><div><strong id="account-name"></strong><small id="account-role"></small></div><button id="logout" class="quiet">Sair</button></div>
+      </header>
+      <p id="notice" class="notice" role="status" hidden></p>
+      <section id="dashboard" class="page">
+        <div class="welcome"><div><p class="eyebrow">CENTRAL DE ATENDIMENTO</p><h2 id="greeting"></h2><p class="muted">Acompanhe os chamados e as atividades da sua área.</p></div><button class="primary new-ticket">+ Novo chamado</button></div>
+        <div class="metrics">
+          <article class="metric blue"><span>Abertos</span><strong id="count-open">0</strong><small>Aguardando atendimento</small></article>
+          <article class="metric amber"><span>Em atendimento</span><strong id="count-in_progress">0</strong><small>Em andamento</small></article>
+          <article class="metric green"><span>Resolvidos</span><strong id="count-resolved">0</strong><small>Solução registrada</small></article>
+          <article class="metric gray"><span>Encerrados</span><strong id="count-closed">0</strong><small>Atendimento concluído</small></article>
+        </div>
+        <div class="dashboard-grid">
+          <article class="panel"><h2>Chamados por categoria</h2><div id="category-chart" class="chart"></div></article>
+          <article class="panel"><div class="panel-head"><h2>Chamados recentes</h2><button class="quiet" data-page="tickets">Ver todos</button></div><div id="recent"></div></article>
+        </div>
+      </section>
+      <section id="tickets" class="page" hidden>
+        <article class="panel">
+          <div class="panel-head"><div><h2>Todos os chamados</h2><p class="muted">Consulte e acompanhe as solicitações disponíveis para você.</p></div><button class="primary new-ticket">+ Novo chamado</button></div>
+          <div class="toolbar"><label>Busca<input id="search" placeholder="Título ou número"></label><label>Status<select id="filter-status"><option value="">Todos</option><option value="open">Aberto</option><option value="in_progress">Em atendimento</option><option value="resolved">Resolvido</option><option value="closed">Encerrado</option></select></label><label>Prioridade<select id="filter-priority"><option value="">Todas</option><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label><button id="export" class="quiet">Exportar CSV</button></div>
+          <div class="table-scroll"><table><thead><tr><th>Chamado</th><th>Categoria</th><th>Prioridade</th><th>Status</th><th>Responsável</th><th></th></tr></thead><tbody id="ticket-list"></tbody></table></div>
+          <p id="empty-tickets" class="empty" hidden>Nenhum chamado encontrado.</p>
+        </article>
+      </section>
+      <section id="users" class="page" hidden>
+        <div class="dashboard-grid"><article class="panel"><h2>Novo usuário</h2><form id="user-form">
+          <label>Nome<input name="name" required maxlength="100"></label><label>Usuário<input name="username" required minlength="3" maxlength="64" pattern="[a-zA-Z0-9_.-]+" autocomplete="off"></label><label>Setor<input name="department" required maxlength="100"></label><label>Perfil<select name="role"><option value="employee">Funcionário</option><option value="technician">Técnico</option><option value="admin">Administrador</option></select></label><label>Senha inicial<input name="password" required minlength="12" maxlength="128" type="password" autocomplete="new-password"></label><button type="submit" class="primary">Cadastrar usuário</button></form></article>
+          <article class="panel"><h2>Equipe e usuários</h2><div id="user-list"></div></article></div>
+      </section>
+    </main>
+  </div>
+  <dialog id="new-dialog">
+    <div class="dialog-head"><h2>Novo chamado</h2><button class="quiet close-dialog" type="button" aria-label="Fechar">✕</button></div>
+    <form id="ticket-form"><label>Título<input name="title" required minlength="3" maxlength="120"></label><label>Descrição<textarea name="description" rows="5" required minlength="5" maxlength="4000"></textarea></label><div class="form-grid"><label>Categoria<select name="category"><option value="software">Software</option><option value="hardware">Hardware</option><option value="network">Rede</option><option value="access">Acessos</option><option value="other">Outros</option></select></label><label>Prioridade<select name="priority"><option value="low">Baixa</option><option value="medium" selected>Média</option><option value="high">Alta</option><option value="urgent">Urgente</option></select></label></div><button type="submit" class="primary">Abrir chamado</button><p id="ticket-error" class="error" role="alert"></p></form>
+  </dialog>
+  <dialog id="detail-dialog">
+    <div class="dialog-head"><h2 id="detail-title"></h2><button class="quiet close-dialog" type="button" aria-label="Fechar">✕</button></div>
+    <p id="detail-meta" class="muted"></p><p id="detail-description" class="description"></p>
+    <div id="detail-actions" class="actions"></div><p id="detail-error" class="error" role="alert"></p>
+    <h3>Histórico de atendimento</h3><div id="history" class="history"></div>
+    <form id="comment-form"><label>Adicionar comentário<textarea name="message" rows="3" maxlength="2000" required></textarea></label><button class="primary" type="submit">Enviar comentário</button></form>
+  </dialog>
+</body>
+</html>

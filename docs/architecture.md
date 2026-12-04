@@ -1,0 +1,44 @@
+# Arquitetura
+
+O HelpDesk utiliza uma aplicação FastAPI para servir a interface e a API no mesmo endereço. A persistência é feita em SQLite por meio do SQLAlchemy.
+
+```mermaid
+flowchart LR
+    A[Navegador] --> B[FastAPI / API REST]
+    B --> C[Autenticação e regras de acesso]
+    C --> D[SQLAlchemy]
+    D --> E[(SQLite)]
+```
+
+## Perfis de acesso
+
+| Operação | Funcionário | Técnico | Administrador |
+| --- | --- | --- | --- |
+| Abrir chamado | Sim | Sim | Sim |
+| Consultar | Próprios | Próprios, livres e atribuídos a si | Todos |
+| Assumir | Não | Sim | Atribui a um técnico |
+| Alterar status | Não | Chamados atribuídos a si | Sim |
+| Comentar | Próprios | Próprios ou atribuídos a si | Todos |
+| Cadastrar usuários | Não | Não | Sim |
+
+Os comentários são visíveis aos usuários autorizados a consultar o chamado. Não há comentários internos nesta versão.
+
+## Fluxo de atendimento
+
+```mermaid
+stateDiagram-v2
+    [*] --> Aberto
+    Aberto --> EmAtendimento: atribuição
+    EmAtendimento --> Resolvido
+    Resolvido --> EmAtendimento: reabertura
+    Resolvido --> Encerrado
+    Encerrado --> [*]
+```
+
+## Segurança
+
+Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito horas; apenas o hash do token é persistido. O token de acesso permanece na memória do navegador, e atualizar a página exige novo login. As permissões são verificadas pelo servidor, não apenas pela interface.
+
+O banco de dados fica fora da pasta pública. O CSV trata valores que poderiam ser interpretados como fórmulas. O login possui limitação de tentativas por IP em memória, adequada à execução local com um processo.
+
+Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, gestão de contas e recuperação de senhas, backups, migrações de esquema e revisão de segurança. A versão inicial é voltada à execução local.
