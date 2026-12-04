@@ -1,0 +1,134 @@
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from backend.main import create_app
+from backend.db import User, LoginSession
+from backend.security import hash_password, token_hash
+
+PASSWORD = "SenhaTeste-123456"
+
+
+@pytest.fixture
+def client(tmp_path):
+    app = create_app(tmp_path / "test.sqlite3")
+    with TestClient(app) as c:
+        with app.state.sessions() as db:
+            for username, role in [("admin", "admin"), ("tecnico", "technician"),
+                                   ("ana", "employee"), ("bruno", "employee"),
+                                   ("outrotecnico", "technician")]:
+                db.add(User(username=username, name=username, department="TI",
+                            role=role, password_hash=hash_password(PASSWORD)))
+            db.commit()
+        yield c
+
+
+def login(c, username):
+    r = c.post("/api/auth/login", json={"username": username, "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    assert "password_hash" not in r.json()["user"]
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+def new_ticket(c, headers, title="Falha no computador"):
+    r = c.post("/api/tickets", headers=headers, json={
+        "title": title, "description": "O computador não inicia.",
+        "category": "hardware", "priority": "high"
+    })
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_login_logout_and_expiry(client):
+    assert client.get("/api/tickets").status_code == 401
+    assert client.post("/api/auth/login", json={"username": "ana", "password": "errada"}).status_code == 401
+    headers = login(client, "ana")
+    assert client.get("/api/me", headers=headers).json()["role"] == "employee"
+    with client.app.state.sessions() as db:
+        session = db.get(LoginSession, token_hash(headers["Authorization"].split()[1]))
+        assert session is not None
+        assert session.token_hash != headers["Authorization"].split()[1]
+    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    assert client.get("/api/me", headers=headers).status_code == 401
+    headers = login(client, "ana")
+    with client.app.state.sessions() as db:
+        session = db.get(LoginSession, token_hash(headers["Authorization"].split()[1]))
+        session.expires_at = 0
+        db.commit()
+    assert client.get("/api/me", headers=headers).status_code == 401
+
+
+def test_employee_isolation_and_admin_permissions(client):
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    ticket_id = new_ticket(client, ana)
+    assert client.get("/api/tickets", headers=bruno).json() == []
+    assert client.get(f"/api/tickets/{ticket_id}", headers=bruno).status_code == 404
+    assert client.post(f"/api/tickets/{ticket_id}/comments", headers=bruno,
+                       json={"message": "Acesso indevido"}).status_code == 404
+    assert client.get("/api/users", headers=ana).status_code == 403
+    assert client.post(f"/api/tickets/{ticket_id}/assign", headers=ana, json={}).status_code == 403
+    assert client.patch(f"/api/tickets/{ticket_id}/status", headers=ana,
+                        json={"status": "resolved"}).status_code == 403
+    assert client.get("/api/dashboard", headers=bruno).json()["total"] == 0
+    assert client.get("/api/dashboard", headers=ana).json()["total"] == 1
+
+
+def test_ticket_lifecycle(client):
+    ana = login(client, "ana")
+    tech = login(client, "tecnico")
+    other = login(client, "outrotecnico")
+    admin = login(client, "admin")
+    ticket_id = new_ticket(client, ana)
+    base = f"/api/tickets/{ticket_id}"
+    assert client.post(base+"/assign", headers=tech, json={}).json()["status"] == "in_progress"
+    assert client.get(base, headers=other).status_code == 404
+    assert client.post(base+"/assign", headers=admin, json={"technician_id": 2}).status_code == 409
+    assert client.patch(base+"/status", headers=tech, json={"status": "closed"}).status_code == 409
+    assert client.post(base+"/comments", headers=ana, json={"message": "Obrigado!"}).status_code == 201
+    assert client.patch(base+"/status", headers=tech, json={"status": "resolved"}).json()["status"] == "resolved"
+    assert client.patch(base+"/status", headers=admin, json={"status": "closed"}).json()["status"] == "closed"
+    assert client.post(base+"/comments", headers=ana, json={"message": "Novo texto"}).status_code == 409
+    history = client.get(base, headers=ana).json()["history"]
+    assert [h["kind"] for h in history] == ["created","assigned","comment","status","status"]
+    assert client.get("/api/dashboard", headers=ana).json()["counts"]["closed"] == 1
+
+
+def test_user_creation_validation_and_csv(client):
+    admin = login(client, "admin")
+    ana = login(client, "ana")
+    payload = {"username":"novato","name":"Nova Pessoa","department":"RH","role":"employee","password":PASSWORD}
+    assert client.post("/api/users", headers=ana, json=payload).status_code == 403
+    r = client.post("/api/users", headers=admin, json=payload)
+    assert r.status_code == 201 and "password_hash" not in r.json()
+    assert client.post("/api/users", headers=admin, json=payload).status_code == 409
+    with client.app.state.sessions() as db:
+        u = db.scalar(select(User).where(User.username == "novato"))
+        assert u.password_hash != PASSWORD
+    invalid = client.post("/api/users", headers=admin, json={**payload,"password":"curta"})
+    assert invalid.status_code == 422 and "curta" not in invalid.text
+    new_ticket(client, ana, "=1+1")
+    export = client.get("/api/tickets/export.csv", headers=ana)
+    assert export.status_code == 200 and "'=1+1" in export.text
+    assert "password" not in export.text.lower()
+    assert client.get("/api/tickets/export.csv").status_code == 401
+
+
+def test_static_interface(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "HelpDesk" in r.text
+    assert "Content-Security-Policy" in r.headers
+    assert client.get("/assets/styles.css").status_code == 200
+    assert client.get("/assets/app.js").status_code == 200
+    assert client.get("/docs").status_code == 200
+
+
+def test_database_persistence(tmp_path):
+    path = tmp_path / "persist.sqlite3"
+    with TestClient(create_app(path)) as first:
+        with first.app.state.sessions() as db:
+            db.add(User(username="ana",name="Ana",department="RH",role="employee",password_hash=hash_password(PASSWORD)))
+            db.commit()
+        new_ticket(first, login(first, "ana"))
+    with TestClient(create_app(path)) as second:
+        assert len(second.get("/api/tickets", headers=login(second, "ana")).json()) == 1
