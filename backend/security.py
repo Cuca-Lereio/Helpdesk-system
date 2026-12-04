@@ -6,6 +6,7 @@ import time
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy import select, update, exists
 from sqlalchemy.orm import Session
 
 from .db import LoginSession, User, DisabledUser
@@ -64,6 +65,30 @@ def current_user(token: str | None = Depends(session_token),
 
 
 def admin_user(user: User = Depends(current_user)):
+    if user.role != "admin":
+        raise HTTPException(403, "Acesso restrito à administração.")
+    return user
+
+
+def write_user(user: User = Depends(current_user),
+               token: str | None = Depends(session_token),
+               db: Session = Depends(get_db)):
+    # Serialize privileged mutations with session revocation and role changes.
+    # Recheck the acting session and role under SQLite's writer lock.
+    valid_session = exists(select(LoginSession.token_hash).where(
+        LoginSession.token_hash == token_hash(token),
+        LoginSession.user_id == user.id,
+        LoginSession.expires_at > int(time.time())))
+    changed = db.execute(update(User).where(
+        User.id == user.id, User.role == user.role,
+        ~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == user.id)),
+        valid_session).values(role=User.role).execution_options(synchronize_session=False))
+    if changed.rowcount != 1:
+        raise HTTPException(401, "Sessão inválida ou expirada.")
+    return user
+
+
+def write_admin(user: User = Depends(write_user)):
     if user.role != "admin":
         raise HTTPException(403, "Acesso restrito à administração.")
     return user

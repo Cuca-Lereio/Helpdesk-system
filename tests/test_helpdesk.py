@@ -120,7 +120,11 @@ def test_static_interface(client):
     assert "Content-Security-Policy" in r.headers
     assert client.get("/assets/styles.css").status_code == 200
     assert client.get("/assets/app.js").status_code == 200
-    assert client.get("/docs").status_code == 200
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
+    assert 'method="post" id="login-form"' in r.text
+    assert 'method="post" id="user-form"' in r.text
+    assert 'method="post" id="edit-user-form"' in r.text
 
 
 def test_database_persistence(tmp_path):
@@ -313,3 +317,56 @@ def test_ticket_read_acknowledges_only_loaded_history(client):
     latest = max(h["id"] for h in client.get(base, headers=admin).json()["history"])
     assert client.post(base+f"/notifications/read?through_id={latest}", headers=admin).status_code == 204
     assert client.get("/api/notifications", headers=admin).json()["unread"] == 1
+
+
+def test_security_request_bounds(client):
+    assert client.post("/api/auth/login", content=b"x" * (65536 + 1),
+                       headers={"Content-Type": "application/json"}).status_code == 413
+    response = client.post("/api/auth/login", data={"username": "ana", "password": PASSWORD})
+    assert response.status_code == 422 and PASSWORD not in response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get("/").headers["Cache-Control"] == "no-store"
+
+
+def test_account_limit_survives_app_restart(tmp_path):
+    from backend.db import LoginAttempt
+    path = tmp_path / "limiter.sqlite3"
+    with TestClient(create_app(path)) as first:
+        with first.app.state.sessions() as db:
+            db.add(User(username="ana", name="Ana", department="TI", role="employee",
+                        password_hash=hash_password(PASSWORD)))
+            db.commit()
+        for _ in range(10):
+            assert first.post("/api/auth/login", json={"username":"ana","password":"errada"}).status_code == 401
+    with TestClient(create_app(path)) as second:
+        assert second.post("/api/auth/login", json={"username":"ANA","password":PASSWORD}).status_code == 429
+        with second.app.state.sessions() as db:
+            attempt = db.get(LoginAttempt, token_hash("ana"))
+            attempt.expires_at = 0
+            db.commit()
+        assert second.post("/api/auth/login", json={"username":"ana","password":PASSWORD}).status_code == 200
+
+
+def test_admin_audit_is_private(client):
+    admin = login(client, "admin")
+    ana = login(client, "ana")
+    assert client.get("/api/admin/audit").status_code == 401
+    assert client.get("/api/admin/audit", headers=ana).status_code == 403
+    payload = {"username":"auditado","name":"Auditado","department":"TI","role":"employee","password":PASSWORD}
+    created = client.post("/api/users", headers=admin, json=payload)
+    assert created.status_code == 201, created.text
+    target = created.json()["id"]
+    assert client.delete(f"/api/users/{target}", headers=admin).status_code == 200
+    assert client.post(f"/api/users/{target}/reactivate", headers=admin).status_code == 200
+    result = client.get("/api/admin/audit?limit=2", headers=admin)
+    assert result.status_code == 200 and PASSWORD not in result.text
+    assert [r["action"] for r in result.json()] == ["user_reactivated", "user_deactivated"]
+    previous = result.json()[-1]["id"]
+    page = client.get(f"/api/admin/audit?before_id={previous}", headers=admin).json()
+    assert page[0]["action"] == "user_created"
+
+
+def test_docs_explicit_opt_in(tmp_path):
+    with TestClient(create_app(tmp_path / "docs.sqlite3", enable_docs=True)) as c:
+        assert c.get("/docs").status_code == 200
+        assert c.get("/openapi.json").status_code == 200

@@ -36,7 +36,7 @@ py -m venv .venv
 O comando de inicialização solicita nome, usuário e senha do primeiro administrador. Não há credenciais padrão. Após entrar, cadastre os técnicos e funcionários na área de usuários.
 
 - Aplicação: http://127.0.0.1:8000
-- API: http://127.0.0.1:8000/docs
+- API: documentação interativa desativada por padrão. Para desenvolvimento local, defina `HELPDESK_API_DOCS=1` antes de iniciar o servidor.
 
 O banco é criado automaticamente em `data/helpdesk.sqlite3`. A variável de ambiente `HELPDESK_DB` permite alterar esse caminho.
 
@@ -68,6 +68,10 @@ docs/
 
 ## Estado do projeto
 
-Versão 0.2.8, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
+Versão 0.3.0, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
 
 Licença MIT.
+
+## Segurança — 0.3.0
+
+Formulários com POST explícito, limite de 64 KiB por corpo HTTP, limite geral de 600 requisições/minuto por IP, login limitado a 10 tentativas/minuto por IP e 10 por conta em 5 minutos (persistente no SQLite). Em um proxy compartilhado, os limites por IP podem ser compartilhados. Operações de escrita revalidam a sessão, o perfil e o estado da conta sob a trava de escrita do SQLite. A rota autenticada `GET /api/admin/audit` é restrita a administradores e registra ações sobre contas sem armazenar senhas. Novas tabelas são criadas automaticamente, sem apagar chamados ou usuários existentes.
