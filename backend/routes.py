@@ -281,6 +281,20 @@ def read_notification(history_id: int, db: Session = Depends(get_db), user: User
     return Response(status_code=204)
 
 
+@router.post("/tickets/{ticket_id}/notifications/read", status_code=204)
+def read_ticket_notifications(ticket_id: int, through_id: int, db: Session = Depends(get_db),
+                              user: User = Depends(current_user)):
+    get_ticket(db, user, ticket_id)
+    # Acknowledge only history already fetched by this browser, not later replies.
+    rows = select(literal(user.id), History.id).join(Ticket, Ticket.id == History.ticket_id).where(
+        History.ticket_id == ticket_id, History.id <= through_id,
+        *notification_conditions(user), unread_condition(user))
+    db.execute(sqlite_insert(NotificationRead).from_select(["user_id", "history_id"], rows)
+               .on_conflict_do_nothing())
+    db.commit()
+    return Response(status_code=204)
+
+
 @router.get("/tickets")
 def tickets(status: str | None = None, priority: str | None = None,
             db: Session = Depends(get_db), user: User = Depends(current_user)):

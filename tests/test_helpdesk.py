@@ -285,3 +285,31 @@ def test_notifications_are_scoped_and_read_per_user(client):
     assert client.post(base+"/comments", headers=tech, json={"message":"Verificando."}).status_code == 201
     assert client.get("/api/notifications", headers=ana).json()["unread"] == 1
     assert client.get("/api/notifications", headers=admin).json()["unread"] == 1
+
+
+def test_ticket_read_acknowledges_only_loaded_history(client):
+    admin = login(client, "admin")
+    tech = login(client, "tecnico")
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    ticket = new_ticket(client, ana)
+    other = new_ticket(client, ana)
+    base = f"/api/tickets/{ticket}"
+    other_base = f"/api/tickets/{other}"
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    assert client.post(base+"/comments", headers=ana, json={"message":"Primeira resposta"}).status_code == 201
+    history = client.get(base, headers=admin).json()["history"]
+    through = max(h["id"] for h in history)
+    assert client.post(base+"/comments", headers=ana, json={"message":"Resposta posterior"}).status_code == 201
+    assert client.post(other_base+"/comments", headers=ana, json={"message":"Outro chamado"}).status_code == 201
+    endpoint = base+f"/notifications/read?through_id={through}"
+    assert client.post(endpoint, headers=bruno).status_code == 404
+    assert client.post(endpoint, headers=admin).status_code == 204
+    assert client.post(endpoint, headers=admin).status_code == 204
+    remaining = client.get("/api/notifications", headers=admin).json()
+    assert remaining["unread"] == 2
+    assert {n["message"] for n in remaining["items"] if n["unread"]} == {"Resposta posterior", "Outro chamado"}
+    assert client.get("/api/notifications", headers=tech).json()["unread"] == 2
+    latest = max(h["id"] for h in client.get(base, headers=admin).json()["history"])
+    assert client.post(base+f"/notifications/read?through_id={latest}", headers=admin).status_code == 204
+    assert client.get("/api/notifications", headers=admin).json()["unread"] == 1

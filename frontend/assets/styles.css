@@ -9,3 +9,39 @@
 .quiet.danger{background:#572e38;border-color:#a35361;color:#ffd2d7}.quiet.danger:hover{background:#763b48}.quiet.positive{background:#204a3f;border-color:#3c9279;color:#b9f6df}.quiet.positive:hover{background:#2b6050}.quiet.warning{background:#514026;border-color:#987440;color:#ffe0a5}.quiet.warning:hover{background:#685230}#confirm-dialog{width:min(430px,calc(100% - 30px))}.confirm-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}select:disabled{opacity:.65;cursor:not-allowed}#role-locked{margin:0}
 
 .notification-bell{position:relative;display:grid;place-items:center;min-width:42px;min-height:40px;padding:8px}.notification-count{position:absolute;right:-6px;top:-7px;border-radius:20px;background:#c74e65;color:#fff;min-width:19px;padding:2px 5px;font-size:10px;text-align:center;border:2px solid var(--bg)}#notification-dialog{width:min(480px,calc(100% - 30px))}#notification-list{display:grid;gap:8px;margin-top:16px}.notification-item{display:grid;gap:6px;text-align:left;background:#1b293b;border:1px solid var(--line);border-radius:8px;padding:13px;color:var(--text);overflow-wrap:anywhere}.notification-item.unread{border-left:3px solid var(--accent);background:#203446}.notification-item:hover{background:#263a50}.notification-item span{font-size:13px;white-space:pre-wrap}.notification-item small{color:var(--muted);font-size:11px}.user-controls{max-width:70%}
+
+
+/* Shared modal shell: external close button, independently scrolling content. */
+dialog.modal-shell{position:fixed;inset:0;margin:auto;width:min(696px,calc(100% - 24px));height:fit-content;max-width:none;max-height:none;padding:0 52px 0 0;overflow:visible;border:0;border-radius:0;background:transparent}
+dialog.modal-shell#notification-dialog{width:min(532px,calc(100% - 24px))}
+.modal-panel{display:flex;flex-direction:column;min-width:0;max-height:88vh;max-height:88dvh;overflow:hidden;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+.detail-close{position:absolute;top:0;right:0;display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #a35361;border-radius:10px;background:#572e38;color:#ffd2d7;font-size:26px;line-height:1;transition:background .15s}
+.detail-close svg{display:block;width:18px;height:18px;pointer-events:none}
+.detail-close:hover{background:#763b48;color:#fff}
+.modal-header{flex:none;min-width:0;padding:20px 24px 16px;border-bottom:1px solid var(--line)}
+.modal-header h2{margin:0;overflow-wrap:anywhere}
+.modal-form{display:flex;flex:1;flex-direction:column;gap:0;min-height:0;overflow:hidden}
+.modal-fields{display:grid;align-content:start;gap:15px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:20px 24px}
+.modal-fields>p{margin-bottom:0}
+.modal-footer{flex:0 0 auto;display:grid;gap:10px;padding:14px 24px 18px;border-top:1px solid var(--line);background:#111a29}
+.modal-form .modal-footer{max-height:50dvh;overflow-y:auto}
+.ticket-panel{height:min(780px,88vh);height:min(780px,88dvh)}
+.ticket-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ticket-header h2{max-height:3em;overflow:auto}
+.ticket-header .detail-status{margin:0}
+.detail-scroll{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:20px 24px}
+.detail-scroll .history{margin-bottom:0}
+.ticket-footer{max-height:50%;overflow-y:auto;overscroll-behavior:contain}
+.ticket-action-bar{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 16px}
+.ticket-action-bar>div:empty,.ticket-action-bar:has(>div:empty+div:empty){display:none}
+.ticket-action-bar .action-heading{margin:0 0 5px;font-size:11px}
+.ticket-action-bar .actions{gap:6px;margin:0}
+.ticket-action-bar .quiet,.ticket-action-bar .primary{padding:8px 11px;font-size:12px;white-space:normal}
+.ticket-action-bar select{max-width:100%;min-width:0;padding:8px;font-size:12px}
+.comment-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
+.comment-composer textarea{min-height:48px;max-height:96px;resize:vertical}
+.send-comment{display:grid;place-items:center;width:44px;height:44px;padding:0}
+.notification-header{display:grid;gap:12px;justify-items:start}
+#notification-list.modal-fields{margin-top:0;gap:8px}
+@media(max-width:480px){dialog.modal-shell,dialog.modal-shell#notification-dialog{width:calc(100% - 16px);padding-right:42px}.detail-close{width:34px;height:36px;font-size:23px}.modal-panel{max-height:90dvh}.ticket-panel{height:90dvh}.modal-header,.modal-fields,.detail-scroll,.modal-footer{padding:12px 14px}.ticket-action-bar{gap:8px}.ticket-header{gap:6px}}
+@media(max-height:500px){.modal-header,.modal-footer{padding-top:8px;padding-bottom:8px}.ticket-footer{max-height:52%}.comment-composer textarea{min-height:40px}}

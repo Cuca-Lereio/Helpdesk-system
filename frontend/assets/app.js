@@ -8,8 +8,12 @@ const labels = {
 };
 let token = null, user = null, allTickets = [], allUsers = [], selected = null;
 const SYNC_INTERVAL = 5000;
+const ticketScrollPositions = new Map();
+const nearBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
 let editingUser = null;
 let notificationsSnapshot = null;
+let noticeTimer = null;
+const readThroughByTicket = new Map();
 let busy = 0, polling = false, refreshRevision = 0, detailRevision = 0, detailPending = 0;
 let dashboardSnapshot = null, detailActionsSnapshot = null, historySnapshot = null;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -32,11 +36,20 @@ const button = (text, action, className="quiet") => {
 };
 const values = form => Object.fromEntries(new FormData(form));
 function notify(message, bad=false) {
+  clearTimeout(noticeTimer);
+  noticeTimer=null;
   $("notice").textContent = message;
   $("notice").classList.toggle("bad", bad);
   $("notice").hidden = !message;
+  if(message) noticeTimer=setTimeout(()=>{
+    $("notice").hidden=true;
+    $("notice").textContent="";
+    noticeTimer=null;
+  },bad?10000:5000);
 }
 function resetSession() {
+  ticketScrollPositions.clear();
+  readThroughByTicket.clear();
   token = null; user = null; allTickets = []; allUsers = []; selected = null; editingUser = null;
   $("edit-user-form").reset();
   refreshRevision++; detailRevision++;
@@ -313,6 +326,12 @@ $("export").addEventListener("click",async()=>{
     const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="chamados.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){notify(e.message,true);}
 });
+function rememberTicketScroll(){
+  if(selected===null || !$("detail-dialog").open)return;
+  const scroll=$("detail-scroll");
+  ticketScrollPositions.set(selected,{top:scroll.scrollTop,follow:nearBottom(scroll)});
+}
+$("detail-scroll").addEventListener("scroll",rememberTicketScroll,{passive:true});
 $("detail-dialog").addEventListener("close",()=>{
   if($("detail-dialog").open) return;
   selected=null; detailRevision++; detailActionsSnapshot=null; historySnapshot=null;
@@ -332,7 +351,26 @@ function confirmAction(title,message,accept,style="danger"){
     dialog.showModal();
   });
 }
-async function openDetail(id,{background=false}={}){
+async function acknowledgeTicket(t){
+  if(!token || !user || document.hidden || !$("detail-dialog").open || selected!==t.id)return;
+  if(user.role!=="admin" && t.requester_id!==user.id &&
+     !(user.role==="technician" && t.assignee_id===user.id))return;
+  const through=t.history.reduce((max,h)=>Math.max(max,h.id),0);
+  if(!through || through<=(readThroughByTicket.get(t.id)||0))return;
+  const active=token;
+  try{
+    await send("/tickets/"+t.id+"/notifications/read?through_id="+through,{});
+    if(token!==active)return;
+    readThroughByTicket.set(t.id,Math.max(through,readThroughByTicket.get(t.id)||0));
+    // Invalidate older in-flight refreshes before fetching the current unread count.
+    const revision=++refreshRevision;
+    const data=await api("/notifications");
+    if(token===active && revision===refreshRevision)renderNotifications(data);
+  }catch(e){
+    if(token===active)console.debug("Leitura de notificações indisponível:",e.message);
+  }
+}
+async function openDetail(id,{background=false,followLatest=false}={}){
   const dialog=$("detail-dialog");
   if(!token || !user || (background && (!dialog.open || selected!==id))) return;
   const active=token, revision=++detailRevision;
@@ -352,6 +390,11 @@ async function openDetail(id,{background=false}={}){
   }
   if(active!==token || revision!==detailRevision || (background && (busy || !dialog.open || selected!==id)))return;
   const newDetail=!dialog.open || selected!==t.id;
+  const scroll=$("detail-scroll");
+  if(dialog.open && selected!==null)rememberTicketScroll();
+  const saved=ticketScrollPositions.get(t.id);
+  const previousTop=newDetail?(saved?.top ?? 0):scroll.scrollTop;
+  const follow=followLatest || (newDetail?(saved?.follow ?? true):nearBottom(scroll));
   if(newDetail){
     $("comment-form").reset();
     detailActionsSnapshot=null; historySnapshot=null;
@@ -359,7 +402,7 @@ async function openDetail(id,{background=false}={}){
   }
   selected=t.id;
   $("detail-title").textContent="#"+t.id+" · "+t.title;
-  $("detail-meta").textContent=[labels[t.category],labels[t.priority],labels[t.status],t.requester,t.assignee || "Sem técnico"].join(" · ");
+  $("detail-meta").textContent=[labels[t.category],labels[t.priority],"Solicitante: "+t.requester,"Responsável: "+(t.assignee || "Não atribuído")].join(" · ");
   $("detail-description").textContent=t.description;
   const actions=$("detail-actions"), assignment=$("detail-assignment");
   $("detail-status").replaceChildren(node("span","Status atual: "),pill(t.status));
@@ -425,7 +468,6 @@ async function openDetail(id,{background=false}={}){
   }
   const history=$("history");
   if(!same(t.history,historySnapshot)){
-  const oldScroll=dialog.scrollTop;
   history.replaceChildren();
   for(const h of t.history){
     const article=node("article"),date=new Date(h.created_at);
@@ -433,19 +475,33 @@ async function openDetail(id,{background=false}={}){
     history.append(article);
   }
   historySnapshot=t.history;
-  if(!newDetail)dialog.scrollTop=oldScroll;
   }
   $("comment-form").hidden=t.status==="closed" || !(canManage||t.requester_id===user.id);
+  $("detail-footer").hidden=$("comment-form").hidden && !actions.childElementCount && !assignment.childElementCount;
   if(!dialog.open)dialog.showModal();
+  scroll.scrollTop=follow?scroll.scrollHeight:previousTop;
+  rememberTicketScroll();
+  if(nearBottom(scroll) && !$("confirm-dialog").open)await acknowledgeTicket(t);
 }
+$("comment-form").elements.message.addEventListener("keydown",e=>{
+  if(e.key!=="Enter" || e.shiftKey || e.isComposing || e.keyCode===229)return;
+  e.preventDefault();
+  const form=e.currentTarget.form;
+  const submit=form.querySelector('[type="submit"]');
+  if(e.repeat || submit.disabled || form.hidden || !form.elements.message.value.trim())return;
+  form.requestSubmit(submit);
+});
 $("comment-form").addEventListener("submit",e=>{
-  e.preventDefault();withForm(e.currentTarget,async()=>{
+  e.preventDefault();
+  const form=e.currentTarget;
+  if(form.hidden || form.querySelector('[type="submit"]').disabled || !form.elements.message.value.trim())return;
+  withForm(form,async()=>{
     const id=selected, active=token, form=$("comment-form");
     const message=values(form);
     await send("/tickets/"+id+"/comments",message);
     if(token===active && selected===id && values(form).message===message.message)form.reset();
     await refresh();
-    if(token===active && selected===id && $("detail-dialog").open)await openDetail(id);
+    if(token===active && selected===id && $("detail-dialog").open)await openDetail(id,{followLatest:true});
   },"detail-error");
 });
 
