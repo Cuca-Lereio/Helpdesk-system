@@ -9,3 +9,13 @@
 .quiet.danger{background:#572e38;border-color:#a35361;color:#ffd2d7}.quiet.danger:hover{background:#763b48}.quiet.positive{background:#204a3f;border-color:#3c9279;color:#b9f6df}.quiet.positive:hover{background:#2b6050}.quiet.warning{background:#514026;border-color:#987440;color:#ffe0a5}.quiet.warning:hover{background:#685230}#confirm-dialog{width:min(430px,calc(100% - 30px))}.confirm-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}select:disabled{opacity:.65;cursor:not-allowed}#role-locked{margin:0}
 
 .notification-bell{position:relative;display:grid;place-items:center;min-width:42px;min-height:40px;padding:8px}.notification-count{position:absolute;right:-6px;top:-7px;border-radius:20px;background:#c74e65;color:#fff;min-width:19px;padding:2px 5px;font-size:10px;text-align:center;border:2px solid var(--bg)}#notification-dialog{width:min(480px,calc(100% - 30px))}#notification-list{display:grid;gap:8px;margin-top:16px}.notification-item{display:grid;gap:6px;text-align:left;background:#1b293b;border:1px solid var(--line);border-radius:8px;padding:13px;color:var(--text);overflow-wrap:anywhere}.notification-item.unread{border-left:3px solid var(--accent);background:#203446}.notification-item:hover{background:#263a50}.notification-item span{font-size:13px;white-space:pre-wrap}.notification-item small{color:var(--muted);font-size:11px}.user-controls{max-width:70%}
+
+
+/* Keep the dismiss control outside the independently scrolling ticket panel. */
+#detail-dialog{width:min(696px,calc(100% - 24px));max-width:none;max-height:none;padding:0 52px 0 0;overflow:visible;border:0;border-radius:0;background:transparent}
+.detail-scroll{max-height:88vh;max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+.detail-close{position:absolute;top:0;right:0;display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #a35361;border-radius:10px;background:#572e38;color:#ffd2d7;font-size:26px;line-height:1;transition:background .15s}
+.detail-close:hover{background:#763b48;color:#fff}
+.comment-shortcuts{display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:0}
+.comment-shortcuts kbd{font:inherit;color:var(--text);border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:2px 5px}
+@media(max-width:480px){#detail-dialog{width:calc(100% - 16px);padding-right:42px}.detail-close{width:34px;height:36px;font-size:23px}.detail-scroll{padding:16px;max-height:90dvh}}
