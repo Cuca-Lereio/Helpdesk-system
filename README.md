@@ -68,6 +68,6 @@ docs/
 
 ## Estado do projeto
 
-Versão 0.2.6, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
+Versão 0.2.7, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
 
 Licença MIT.
