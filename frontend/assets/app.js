@@ -402,7 +402,7 @@ async function openDetail(id,{background=false,followLatest=false}={}){
   }
   selected=t.id;
   $("detail-title").textContent="#"+t.id+" · "+t.title;
-  $("detail-meta").textContent=[labels[t.category],labels[t.priority],labels[t.status],t.requester,t.assignee || "Sem técnico"].join(" · ");
+  $("detail-meta").textContent=[labels[t.category],labels[t.priority],"Solicitante: "+t.requester,"Responsável: "+(t.assignee || "Não atribuído")].join(" · ");
   $("detail-description").textContent=t.description;
   const actions=$("detail-actions"), assignment=$("detail-assignment");
   $("detail-status").replaceChildren(node("span","Status atual: "),pill(t.status));
@@ -477,6 +477,7 @@ async function openDetail(id,{background=false,followLatest=false}={}){
   historySnapshot=t.history;
   }
   $("comment-form").hidden=t.status==="closed" || !(canManage||t.requester_id===user.id);
+  $("detail-footer").hidden=$("comment-form").hidden && !actions.childElementCount && !assignment.childElementCount;
   if(!dialog.open)dialog.showModal();
   scroll.scrollTop=follow?scroll.scrollHeight:previousTop;
   rememberTicketScroll();
