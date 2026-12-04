@@ -12,6 +12,8 @@ from .db import LoginSession, User
 
 ITERATIONS = 600_000
 bearer = HTTPBearer(auto_error=False)
+SESSION_COOKIE = "helpdesk_session"
+SESSION_SECONDS = 8 * 3600
 
 
 def hash_password(password: str) -> str:
@@ -38,11 +40,21 @@ def get_db(request: Request):
         yield session
 
 
-def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+def session_token(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    if credentials is not None:
+        return credentials.credentials
+    token = request.cookies.get(SESSION_COOKIE)
+    if token and request.method not in ("GET", "HEAD", "OPTIONS"):
+        if request.headers.get("X-HelpDesk-Request") != "1" or request.headers.get("Sec-Fetch-Site") == "cross-site":
+            raise HTTPException(403, "Origem da solicitação não autorizada.")
+    return token
+
+
+def current_user(token: str | None = Depends(session_token),
                  db: Session = Depends(get_db)) -> User:
-    if credentials is None or len(credentials.credentials) > 200:
+    if not token or len(token) > 200:
         raise HTTPException(401, "Faça login.", headers={"WWW-Authenticate": "Bearer"})
-    record = db.get(LoginSession, token_hash(credentials.credentials))
+    record = db.get(LoginSession, token_hash(token))
     if not record or record.expires_at <= int(time.time()):
         raise HTTPException(401, "Sessão inválida ou expirada.", headers={"WWW-Authenticate": "Bearer"})
     user = db.get(User, record.user_id)

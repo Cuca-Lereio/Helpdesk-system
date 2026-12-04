@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
   <title>HelpDesk | Central de suporte</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=0.2.0">
-  <script src="/assets/app.js?v=0.2.0" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=0.2.1">
+  <script src="/assets/app.js?v=0.2.1" defer></script>
 </head>
 <body>
   <main id="login-screen" class="login-screen">
@@ -34,7 +34,7 @@
         <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
         <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.2.0</small></div>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v0.2.1</small></div>
     </aside>
     <main class="workspace">
       <header class="topbar">
@@ -82,16 +82,25 @@
     <form id="comment-form"><label>Adicionar comentário<textarea name="message" rows="3" maxlength="2000" required></textarea></label><button class="primary" type="submit">Enviar comentário</button></form>
   </dialog>
   <dialog id="edit-user-dialog">
-    <div class="dialog-head"><h2>Editar usuário</h2><button type="button" class="quiet close-dialog" aria-label="Fechar">✕</button></div>
+    <div class="dialog-head"><h2 id="edit-user-title">Editar usuário</h2><button type="button" class="quiet close-dialog" aria-label="Fechar">✕</button></div>
     <form id="edit-user-form">
       <label>Nome<input name="name" required minlength="2" maxlength="100"></label>
       <label>Usuário de login<input name="username" required minlength="3" maxlength="64" pattern="[a-zA-Z0-9_.\-]+" autocomplete="off"></label>
       <label>Setor<input name="department" required minlength="2" maxlength="100"></label>
       <label>Perfil<select name="role"><option value="employee">Funcionário</option><option value="technician">Técnico</option><option value="admin">Administrador</option></select></label>
+      <p id="role-locked" class="muted" hidden>Seu próprio perfil de acesso é protegido e não pode ser alterado por você.</p>
       <label>Nova senha (opcional)<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="Deixe em branco para manter a senha"></label>
       <p class="muted">Alterações de login, senha ou perfil encerram as sessões da conta.</p>
       <button class="primary" type="submit">Salvar alterações</button>
       <p id="edit-user-error" class="error" role="alert"></p>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <h2 id="confirm-title">Confirmar ação</h2>
+    <p id="confirm-message" class="muted"></p>
+    <form method="dialog" class="confirm-actions">
+      <button class="quiet" value="cancel" autofocus>Cancelar</button>
+      <button class="quiet danger" id="confirm-yes" value="confirm">Confirmar</button>
     </form>
   </dialog>
 </body>

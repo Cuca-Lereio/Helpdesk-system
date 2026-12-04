@@ -208,3 +208,34 @@ def test_role_change_preserves_admin_and_active_tickets(client):
     assert client.get("/api/me", headers=tech).status_code == 401
     assert client.get("/api/me", headers=login(client, "tecnico")).json()["role"] == "employee"
     assert client.get(base, headers=admin).json()["history"][1]["kind"] == "assigned"
+
+
+def test_browser_cookie_session_and_csrf(client):
+    headers = {"X-HelpDesk-Request": "1"}
+    r = client.post("/api/auth/login", headers=headers, json={"username": "ana", "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    assert "token" not in r.json()
+    cookie = r.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie and "max-age=28800" in cookie
+    assert "secure" in cookie  # testserver is not an explicitly local HTTP origin
+    session = client.cookies.get("helpdesk_session")
+    # TestClient uses HTTP by default; use HTTPS for the secure cookie.
+    url = "https://testserver"
+    assert client.get(url+"/api/me").json()["username"] == "ana"
+    payload = {"title":"Teste de sessão","description":"Teste de acesso ao sistema","category":"network","priority":"low"}
+    assert client.post(url+"/api/tickets", json=payload).status_code == 403
+    assert client.post(url+"/api/tickets", headers={**headers,"Sec-Fetch-Site":"cross-site"}, json=payload).status_code == 403
+    assert client.post(url+"/api/tickets", headers=headers, json=payload).status_code == 201
+    assert client.post(url+"/api/auth/logout", headers=headers).status_code == 204
+    assert client.get(url+"/api/me").status_code == 401
+    with client.app.state.sessions() as db:
+        assert db.get(LoginSession, token_hash(session)) is None
+
+
+def test_local_http_cookie(client):
+    url = "http://127.0.0.1"
+    r = client.post(url+"/api/auth/login", headers={"X-HelpDesk-Request":"1"},
+                    json={"username":"ana","password":PASSWORD})
+    assert r.status_code == 200
+    assert "; Secure" not in r.headers["set-cookie"]
+    assert client.get(url+"/api/me").json()["username"] == "ana"
