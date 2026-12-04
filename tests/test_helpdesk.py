@@ -1,4 +1,5 @@
 import pytest
+import secrets
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -6,7 +7,8 @@ from backend.main import create_app
 from backend.db import User, LoginSession
 from backend.security import hash_password, token_hash
 
-PASSWORD = "SenhaTeste-123456"
+PASSWORD = secrets.token_urlsafe(24)
+NEW_PASSWORD = secrets.token_urlsafe(24)
 
 
 @pytest.fixture
@@ -183,14 +185,14 @@ def test_admin_edit_user_and_session_revocation(client):
     assert r.json()["sessions_revoked"] is False
     assert client.get("/api/me", headers=ana).json()["department"] == "RH"
     assert client.patch(base, headers=admin, json={**payload, "password": "curta"}).status_code == 422
-    r = client.patch(base, headers=admin, json={**payload, "username": "ana.nova", "password": "NovaSenha-12345"})
+    r = client.patch(base, headers=admin, json={**payload, "username": "ana.nova", "password": NEW_PASSWORD})
     assert r.status_code == 200, r.text
     assert r.json()["sessions_revoked"] is True
     assert "password_hash" not in r.json()["user"]
     assert client.get("/api/me", headers=ana).status_code == 401
     assert client.get("/api/me", headers=bruno).status_code == 200
     assert client.post("/api/auth/login", json={"username": "ana.nova", "password": PASSWORD}).status_code == 401
-    assert client.post("/api/auth/login", json={"username": "ana.nova", "password": "NovaSenha-12345"}).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "ana.nova", "password": NEW_PASSWORD}).status_code == 200
 
 
 def test_role_change_preserves_admin_and_active_tickets(client):

@@ -35,7 +35,7 @@ jobs:
           docker run --rm --network=none -v "$PWD:/repo:ro" -v "$report:/out" -w /repo \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
             ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact=100 --log-opts="--all" \
-            --report-format=json --report-path=/out/findings.json /repo || code=$?
+            --gitleaks-ignore-path=/repo/.gitleaksignore --report-format=json --report-path=/out/findings.json /repo || code=$?
           if [ -f "$report/findings.json" ]; then
             python -c 'import json,sys; entries=json.load(open(sys.argv[1])) or []; [print({k:e.get(k) for k in ("RuleID","File","StartLine","EndLine","Commit","Fingerprint")}) for e in entries]' "$report/findings.json"
           fi
