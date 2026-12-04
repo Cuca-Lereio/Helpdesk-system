@@ -20,7 +20,7 @@ flowchart LR
 | Trocar ou remover responsável | Não | Não | Sim, exceto chamados encerrados |
 | Alterar status | Não | Chamados atribuídos a si | Sim |
 | Comentar | Próprios | Próprios ou atribuídos a si | Todos |
-| Cadastrar e editar usuários | Não | Não | Sim |
+| Cadastrar, editar, desativar e reativar usuários | Não | Não | Sim |
 
 Os comentários são visíveis aos usuários autorizados a consultar o chamado. Não há comentários internos nesta versão.
 
@@ -46,4 +46,10 @@ Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito 
 
 O banco de dados fica fora da pasta pública. O CSV trata valores que poderiam ser interpretados como fórmulas. O login possui limitação de tentativas por IP em memória, adequada à execução local com um processo.
 
-Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, recuperação de senhas e desativação de contas, backups, migrações de esquema e revisão de segurança. A versão inicial é voltada à execução local.
+Antes de exposição pública, configurar HTTPS, proxy e limites de tráfego, recuperação de senhas, backups, migrações de esquema e revisão de segurança. A versão inicial é voltada à execução local.
+
+## Gestão de contas e notificações
+
+Desativar uma conta revoga as sessões e impede novos logins. Os chamados não encerrados atribuídos a ela voltam à fila de abertos; registros anteriores são preservados. O administrador não pode desativar a própria conta. A reativação não restaura sessões antigas.
+
+O sino consulta comentários de outros usuários nos chamados relevantes para a conta atual, com atualização periódica e registro de leitura individual no banco. O painel lista as 50 respostas mais recentes e contabiliza as não lidas. As tabelas adicionais são criadas na inicialização, sem substituir os registros existentes.

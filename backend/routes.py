@@ -9,11 +9,12 @@ from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import Response, JSONResponse
-from sqlalchemy import select, update, delete, or_, exists
+from sqlalchemy import select, update, delete, or_, exists, func, literal
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
 
-from .db import User, Ticket, History, LoginSession, now
+from .db import User, Ticket, History, LoginSession, DisabledUser, NotificationRead, now
 from .security import (hash_password, verify_password, token_hash, current_user,
                        admin_user, get_db, session_token, SESSION_COOKIE, SESSION_SECONDS)
 from .schemas import Login, UserCreate, UserUpdate, TicketCreate, Assignment, AssignmentChange, StatusChange, Comment
@@ -100,7 +101,7 @@ def login(payload: Login, request: Request, db: Session = Depends(get_db)):
     timestamp = int(time.time())
     db.execute(delete(LoginSession).where(LoginSession.expires_at <= timestamp))
     db.refresh(user)
-    if user.password_hash != verified_hash or user.username != payload.username.lower():
+    if user.password_hash != verified_hash or user.username != payload.username.lower() or db.get(DisabledUser, user.id) is not None:
         raise HTTPException(401, "Usuário ou senha incorretos.")
     db.add(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=timestamp + SESSION_SECONDS))
     db.commit()
@@ -131,7 +132,8 @@ def me(user: User = Depends(current_user)):
 
 @router.get("/users")
 def users(db: Session = Depends(get_db), user: User = Depends(admin_user)):
-    return [user_data(u) for u in db.scalars(select(User).order_by(User.name))]
+    disabled = set(db.scalars(select(DisabledUser.user_id)))
+    return [{**user_data(u), "active": u.id not in disabled} for u in db.scalars(select(User).order_by(User.name))]
 
 
 @router.post("/users", status_code=201)
@@ -164,7 +166,8 @@ def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
         changes["password_hash"] = hash_password(payload.password)
     actor = aliased(User)
     conditions = [User.id == user_id, User.role == old_role,
-                  exists(select(actor.id).where(actor.id == user.id, actor.role == "admin"))]
+                  exists(select(actor.id).where(actor.id == user.id, actor.role == "admin")),
+                  ~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == user.id))]
     if old_role == "technician" and payload.role != "technician":
         conditions.append(~exists(select(Ticket.id).where(
             Ticket.assignee_id == user_id, Ticket.status != "closed")))
@@ -181,6 +184,101 @@ def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
         db.rollback()
         raise HTTPException(409, "Nome de usuário já utilizado.") from None
     return {"user": user_data(target), "sessions_revoked": revoke}
+
+
+@router.delete("/users/{user_id}")
+def deactivate_user(user_id: int, db: Session = Depends(get_db), user: User = Depends(admin_user)):
+    if user_id == user.id:
+        raise HTTPException(409, "Você não pode desativar sua própria conta.")
+    # Acquire the SQLite writer lock and recheck the acting administrator.
+    locked = db.execute(update(User).where(User.id == user.id, User.role == "admin",
+        ~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == user.id)))
+        .values(role="admin"))
+    if locked.rowcount != 1:
+        raise HTTPException(403, "Acesso restrito à administração.")
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "Usuário não encontrado.")
+    if db.get(DisabledUser, user_id) is not None:
+        raise HTTPException(409, "Usuário já desativado.")
+    db.add(DisabledUser(user_id=user_id))
+    db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
+    assigned = list(db.scalars(select(Ticket).where(
+        Ticket.assignee_id == user_id, Ticket.status != "closed")))
+    for t in assigned:
+        t.assignee_id = None
+        t.status = "open"
+        t.updated_at = now()
+        record(db, t.id, user, "unassigned", "Responsável desativado: " + target.name + ". Chamado devolvido à fila de abertos.")
+    db.commit()
+    return {"released": len(assigned)}
+
+
+@router.post("/users/{user_id}/reactivate")
+def reactivate_user(user_id: int, db: Session = Depends(get_db), user: User = Depends(admin_user)):
+    locked = db.execute(update(User).where(User.id == user.id, User.role == "admin",
+        ~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == user.id)))
+        .values(role="admin"))
+    if locked.rowcount != 1:
+        raise HTTPException(403, "Acesso restrito à administração.")
+    disabled = db.get(DisabledUser, user_id)
+    if disabled is None:
+        raise HTTPException(404, "Conta desativada não encontrada.")
+    db.delete(disabled)
+    db.commit()
+    return {"message": "Usuário reativado."}
+
+
+def notification_scope(user):
+    # Only comments from someone else, on tickets currently relevant to this user.
+    if user.role == "admin":
+        return True
+    if user.role == "technician":
+        return or_(Ticket.requester_id == user.id, Ticket.assignee_id == user.id)
+    return Ticket.requester_id == user.id
+
+
+def notification_conditions(user):
+    return (History.kind == "comment", History.author_id != user.id, notification_scope(user))
+
+
+def unread_condition(user):
+    return ~exists(select(NotificationRead.history_id).where(
+        NotificationRead.user_id == user.id, NotificationRead.history_id == History.id))
+
+
+@router.get("/notifications")
+def notifications(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    conditions = notification_conditions(user)
+    unread = db.scalar(select(func.count(History.id)).join(Ticket, Ticket.id == History.ticket_id)
+                       .where(*conditions, unread_condition(user)))
+    rows = db.execute(select(History, Ticket.title, User.name, unread_condition(user).label("unread"))
+                      .join(Ticket, Ticket.id == History.ticket_id).join(User, User.id == History.author_id)
+                      .where(*conditions).order_by(History.id.desc()).limit(50))
+    return {"unread": unread, "items": [
+        {"id": h.id, "ticket_id": h.ticket_id, "title": title, "author": author,
+         "message": h.message[:200], "created_at": h.created_at, "unread": is_unread}
+        for h, title, author, is_unread in rows]}
+
+
+@router.post("/notifications/read-all", status_code=204)
+def read_notifications(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    rows = select(literal(user.id), History.id).join(Ticket, Ticket.id == History.ticket_id).where(
+        *notification_conditions(user), unread_condition(user))
+    db.execute(sqlite_insert(NotificationRead).from_select(["user_id", "history_id"], rows)
+               .on_conflict_do_nothing())
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/notifications/{history_id}/read", status_code=204)
+def read_notification(history_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    rows = select(literal(user.id), History.id).join(Ticket, Ticket.id == History.ticket_id).where(
+        History.id == history_id, *notification_conditions(user))
+    db.execute(sqlite_insert(NotificationRead).from_select(["user_id", "history_id"], rows)
+               .on_conflict_do_nothing())
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/tickets")
@@ -254,10 +352,10 @@ def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), u
         raise HTTPException(403, "Você só pode assumir chamados para si.")
     target_id = payload.technician_id if user.role == "admin" else user.id
     target = db.get(User, target_id) if target_id else None
-    if not target or target.role != "technician":
+    if not target or target.role != "technician" or db.get(DisabledUser, target.id) is not None:
         raise HTTPException(400, "Selecione um técnico válido.")
     changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == "open",
-                         Ticket.assignee_id.is_(None), exists(select(User.id).where(User.id == target.id, User.role == "technician"))).values(assignee_id=target.id,
+                         Ticket.assignee_id.is_(None), exists(select(User.id).where(User.id == target.id, User.role == "technician")), ~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == target.id))).values(assignee_id=target.id,
                          status="in_progress", updated_at=now()))
     if changed.rowcount != 1:
         raise HTTPException(409, "O chamado já foi atribuído ou não está aberto.")
@@ -278,7 +376,7 @@ def change_assignment(ticket_id: int, payload: AssignmentChange,
         raise HTTPException(409, "O responsável permanece o mesmo.")
     former = db.get(User, previous) if previous else None
     target = db.get(User, payload.technician_id) if payload.technician_id else None
-    if payload.technician_id is not None and (not target or target.role != "technician"):
+    if payload.technician_id is not None and (not target or target.role != "technician" or db.get(DisabledUser, target.id) is not None):
         raise HTTPException(400, "Selecione um técnico válido.")
     # Removing the assignee returns the ticket to the open queue.
     # Transferring preserves the current status except when assigning an open ticket.
@@ -286,6 +384,7 @@ def change_assignment(ticket_id: int, payload: AssignmentChange,
     conditions = [Ticket.id == t.id, Ticket.status == t.status, Ticket.assignee_id == previous]
     if target:
         conditions.append(exists(select(User.id).where(User.id == target.id, User.role == "technician")))
+        conditions.append(~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == target.id)))
     changed = db.execute(update(Ticket).where(*conditions)
                          .values(assignee_id=target.id if target else None, status=next_status, updated_at=now()))
     if changed.rowcount != 1:

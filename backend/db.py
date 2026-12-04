@@ -59,6 +59,18 @@ class History(Base):
     created_at: Mapped[str] = mapped_column(String(32), default=now)
 
 
+class DisabledUser(Base):
+    __tablename__ = "disabled_users"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    disabled_at: Mapped[str] = mapped_column(String(32), default=now)
+
+
+class NotificationRead(Base):
+    __tablename__ = "notification_reads"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    history_id: Mapped[int] = mapped_column(ForeignKey("history.id"), primary_key=True)
+
+
 def database(path=None):
     path = Path(path or os.getenv("HELPDESK_DB", ROOT / "data" / "helpdesk.sqlite3")).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)

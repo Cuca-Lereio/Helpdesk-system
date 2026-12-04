@@ -239,3 +239,49 @@ def test_local_http_cookie(client):
     assert r.status_code == 200
     assert "; Secure" not in r.headers["set-cookie"]
     assert client.get(url+"/api/me").json()["username"] == "ana"
+
+
+def test_deactivate_and_reactivate_user(client):
+    admin = login(client, "admin")
+    tech = login(client, "tecnico")
+    ana = login(client, "ana")
+    users = {u["username"]: u for u in client.get("/api/users", headers=admin).json()}
+    endpoint = f"/api/users/{users['tecnico']['id']}"
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    assert client.delete(endpoint, headers=ana).status_code == 403
+    assert client.delete(f"/api/users/{users['admin']['id']}", headers=admin).status_code == 409
+    r = client.delete(endpoint, headers=admin)
+    assert r.status_code == 200 and r.json()["released"] == 1, r.text
+    assert client.get("/api/me", headers=tech).status_code == 401
+    assert client.post("/api/auth/login", json={"username":"tecnico","password":PASSWORD}).status_code == 401
+    detail = client.get(base, headers=admin).json()
+    assert detail["status"] == "open" and detail["assignee_id"] is None
+    assert detail["history"][-1]["kind"] == "unassigned"
+    assert client.post(base+"/assign", headers=admin, json={"technician_id":users["tecnico"]["id"]}).status_code == 400
+    assert client.post(endpoint+"/reactivate", headers=admin).status_code == 200
+    assert client.get("/api/me", headers=tech).status_code == 401
+    assert client.get("/api/me", headers=login(client,"tecnico")).status_code == 200
+
+
+def test_notifications_are_scoped_and_read_per_user(client):
+    admin = login(client, "admin")
+    tech = login(client, "tecnico")
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    assert client.post(base+"/comments", headers=ana, json={"message":"Ainda não funciona."}).status_code == 201
+    assert client.get("/api/notifications", headers=ana).json()["unread"] == 0
+    assert client.get("/api/notifications", headers=bruno).json()["items"] == []
+    result = client.get("/api/notifications", headers=tech).json()
+    assert result["unread"] == 1 and result["items"][0]["message"] == "Ainda não funciona."
+    notification_id = result["items"][0]["id"]
+    assert client.post(f"/api/notifications/{notification_id}/read", headers=tech).status_code == 204
+    assert client.get("/api/notifications", headers=tech).json()["unread"] == 0
+    assert client.get("/api/notifications", headers=admin).json()["unread"] == 1
+    assert client.post("/api/notifications/read-all", headers=admin).status_code == 204
+    assert client.get("/api/notifications", headers=admin).json()["unread"] == 0
+    assert client.post(base+"/comments", headers=tech, json={"message":"Verificando."}).status_code == 201
+    assert client.get("/api/notifications", headers=ana).json()["unread"] == 1
+    assert client.get("/api/notifications", headers=admin).json()["unread"] == 1
