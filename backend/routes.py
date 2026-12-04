@@ -11,7 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import Response
 from sqlalchemy import select, update, delete, or_, exists
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .db import User, Ticket, History, LoginSession, now
 from .security import (hash_password, verify_password, token_hash, current_user,
@@ -89,12 +89,16 @@ class LoginLimiter:
 def login(payload: Login, request: Request, db: Session = Depends(get_db)):
     request.app.state.limiter.check(request.client.host if request.client else "local")
     user = db.scalar(select(User).where(User.username == payload.username.lower()))
-    valid = verify_password(payload.password, user.password_hash if user else DUMMY_HASH)
+    verified_hash = user.password_hash if user else DUMMY_HASH
+    valid = verify_password(payload.password, verified_hash)
     if not user or not valid:
         raise HTTPException(401, "Usuário ou senha incorretos.")
     token = secrets.token_urlsafe(32)
     timestamp = int(time.time())
     db.execute(delete(LoginSession).where(LoginSession.expires_at <= timestamp))
+    db.refresh(user)
+    if user.password_hash != verified_hash or user.username != payload.username.lower():
+        raise HTTPException(401, "Usuário ou senha incorretos.")
     db.add(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=timestamp + 8 * 3600))
     db.commit()
     return {"token": token, "user": user_data(user)}
@@ -146,8 +150,9 @@ def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
                "role": payload.role}
     if payload.password is not None:
         changes["password_hash"] = hash_password(payload.password)
+    actor = aliased(User)
     conditions = [User.id == user_id, User.role == old_role,
-                  exists(select(User.id).where(User.id == user.id, User.role == "admin"))]
+                  exists(select(actor.id).where(actor.id == user.id, actor.role == "admin"))]
     if old_role == "technician" and payload.role != "technician":
         conditions.append(~exists(select(Ticket.id).where(
             Ticket.assignee_id == user_id, Ticket.status != "closed")))
