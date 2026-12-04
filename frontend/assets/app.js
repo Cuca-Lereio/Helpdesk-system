@@ -154,7 +154,10 @@ function renderTickets() {
     first.append(button("#"+t.id+" · "+t.title,()=>openDetail(t.id),"link-btn"));
     const category=node("td",labels[t.category]), priority=node("td"), status=node("td");
     priority.append(pill(t.priority)); status.append(pill(t.status));
-    const action=node("td"); action.append(button("Abrir",()=>openDetail(t.id)));
+    const action=node("td"), controls=node("div",undefined,"ticket-row-actions");
+    controls.append(button("Abrir",()=>openDetail(t.id)));
+    if(canCloseTicket(t))controls.append(button("Encerrar",()=>closeTicket(t),"quiet danger"));
+    action.append(controls);
     tr.append(first,category,priority,status,node("td",t.assignee || "Não atribuído"),action);tbody.append(tr);
   }
   $("empty-tickets").hidden = list.length !== 0;
@@ -416,6 +419,64 @@ function confirmAction(title,message,accept,style="danger"){
     dialog.showModal();
   });
 }
+function canCloseTicket(t){
+  return !!user && t.status!=="closed" &&
+    (user.role==="admin" || (user.role==="technician" && t.assignee_id===user.id && t.status==="resolved"));
+}
+function confirmTicketClosure(t){
+  const dialog=$("ticket-close-dialog"), form=$("ticket-close-form"), field=$("ticket-close-reason");
+  if(dialog.open || $("confirm-dialog").open)return Promise.resolve(null);
+  form.reset();
+  dialog.returnValue="cancel";
+  const required=t.status!=="resolved";
+  $("ticket-close-message").textContent="Encerrar o chamado #"+t.id+" · "+t.title+"? O histórico será preservado.";
+  $("ticket-close-reason-label").textContent=required?"Justificativa (obrigatória)":"Justificativa (opcional)";
+  field.required=required;
+  $("ticket-close-error").textContent="";
+  return new Promise(resolve=>{
+    dialog.addEventListener("close",()=>{
+      const result=dialog.returnValue==="confirm"?{status:"closed",expected_status:t.status}:null;
+      if(result && field.value.trim())result.reason=field.value.trim();
+      form.reset();
+      resolve(result);
+    },{once:true});
+    dialog.showModal();
+  });
+}
+$("ticket-close-cancel").addEventListener("click",()=>$("ticket-close-dialog").close("cancel"));
+$("ticket-close-reason").addEventListener("input",()=>{$("ticket-close-error").textContent="";});
+$("ticket-close-form").addEventListener("submit",e=>{
+  const field=$("ticket-close-reason");
+  if(field.required && !field.value.trim()){
+    e.preventDefault();
+    $("ticket-close-error").textContent="Informe uma justificativa válida.";
+    field.focus();
+  }
+});
+async function closeTicket(t){
+  if(!token || !canCloseTicket(t))return;
+  const active=token;
+  busy++;
+  try{
+    const payload=await confirmTicketClosure(t);
+    if(!payload || active!==token || !canCloseTicket(t))return;
+    await send("/tickets/"+t.id+"/status",payload,"PATCH");
+    if(active!==token)return;
+    notify("Chamado #"+t.id+" encerrado com sucesso.");
+    await refresh();
+    if(active===token && selected===t.id && $("detail-dialog").open)await openDetail(t.id);
+  }catch(e){
+    if(active!==token)return;
+    if(selected===t.id && $("detail-dialog").open)$("detail-error").textContent=e.message;
+    else notify(e.message,true);
+    if(e.status===409){
+      try{
+        await refresh();
+        if(active===token && selected===t.id && $("detail-dialog").open)await openDetail(t.id);
+      }catch{}
+    }
+  }finally{busy--;}
+}
 async function acknowledgeTicket(t){
   if(!token || !user || document.hidden || !$("detail-dialog").open || selected!==t.id)return;
   if(user.role!=="admin" && t.requester_id!==user.id &&
@@ -521,13 +582,13 @@ async function openDetail(id,{background=false,followLatest=false}={}){
     },"quiet danger"));
   }
   if(canManage){
-    const transitions={in_progress:["resolved"],resolved:["closed","in_progress"]};
-    const actionLabels={resolved:"Marcar como resolvido",closed:"Encerrar chamado",in_progress:"Reabrir atendimento"};
+    const transitions={in_progress:["resolved"],resolved:["in_progress"]};
+    const actionLabels={resolved:"Marcar como resolvido",in_progress:"Reabrir atendimento"};
     for(const s of transitions[t.status] || []) statusControls.append(button(actionLabels[s],async()=>{
-      if(s==="closed" && !(await confirmAction("Encerrar chamado","O atendimento será finalizado. O histórico será preservado.","Encerrar chamado")))return;
       if(token!==active || selected!==id)return;
       await action("/status",{status:s},"PATCH");
-    },"quiet "+({closed:"danger",resolved:"positive",in_progress:"warning"}[s] || "")));
+    },"quiet "+({resolved:"positive",in_progress:"warning"}[s] || "")));
+    if(canCloseTicket(t))statusControls.append(button("Encerrar chamado",()=>closeTicket(t),"quiet danger"));
   }
   if(statusControls.childElementCount)actions.append(node("h3","Alterar status","action-heading"),statusControls);
   if(assignmentControls.childElementCount)assignment.append(node("h3","Responsável pelo atendimento","action-heading"),assignmentControls);

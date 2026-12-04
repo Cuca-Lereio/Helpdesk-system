@@ -415,3 +415,46 @@ def test_history_pages_keep_access_scope(client):
     assert page["items"][-1]["id"] < before
     assert client.get(base+"/history", headers=bruno).status_code == 404
     assert client.get(base+"/history?limit=101", headers=ana).status_code == 422
+
+
+def test_direct_admin_closure_requires_reason_and_preserves_history(client):
+    admin = login(client, "admin")
+    ana = login(client, "ana")
+    tech = login(client, "tecnico")
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    status = base + "/status"
+    payload = {"status": "closed", "reason": "Chamado duplicado.", "expected_status": "open"}
+    assert client.patch(status, json=payload).status_code == 401
+    assert client.patch(status, headers=ana, json=payload).status_code == 403
+    assert client.patch(status, headers=tech, json=payload).status_code == 403
+    assert client.patch(status, headers=admin, json={"status": "closed"}).status_code == 422
+    assert client.patch(status, headers=admin, json={**payload, "reason": "   "}).status_code == 422
+    assert client.patch(status, headers=admin, json={**payload, "reason": "a" * 1001}).status_code == 422
+    assert client.patch(status, headers=admin, json={**payload, "expected_status": "resolved"}).status_code == 409
+    assert client.get(base, headers=admin).json()["status"] == "open"
+    result = client.patch(status, headers=admin, json=payload)
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == "closed" and result.json()["assignee_id"] is None
+    history = client.get(base, headers=ana).json()["history"]
+    assert len(history) == 2 and history[-1]["author"] == "admin"
+    assert history[-1]["message"] == "Status: Encerrado. Justificativa: Chamado duplicado."
+    assert client.get(base, headers=tech).status_code == 404
+    assert client.get("/api/tickets", headers=tech).json() == []
+    assert client.patch(status, headers=admin, json=payload).status_code == 409
+
+
+def test_admin_can_close_in_progress_but_technician_must_resolve(client):
+    admin = login(client, "admin")
+    ana = login(client, "ana")
+    tech = login(client, "tecnico")
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    payload = {"status":"closed", "reason":"Solicitação cancelada.", "expected_status":"in_progress"}
+    assert client.patch(base+"/status", headers=tech, json=payload).status_code == 409
+    assert client.patch(base+"/status", headers=admin, json={"status":"closed"}).status_code == 422
+    assert client.patch(base+"/status", headers=admin, json=payload).status_code == 200
+    assert client.get(base, headers=tech).json()["history"][-1]["message"].endswith("Solicitação cancelada.")
+    other = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(other+"/assign", headers=tech, json={}).status_code == 200
+    assert client.patch(other+"/status", headers=tech, json={"status":"resolved"}).status_code == 200
+    assert client.patch(other+"/status", headers=tech, json={"status":"closed"}).status_code == 200
