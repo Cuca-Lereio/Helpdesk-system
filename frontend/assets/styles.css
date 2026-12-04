@@ -45,3 +45,5 @@ dialog.modal-shell#notification-dialog{width:min(532px,calc(100% - 24px))}
 #notification-list.modal-fields{margin-top:0;gap:8px}
 @media(max-width:480px){dialog.modal-shell,dialog.modal-shell#notification-dialog{width:calc(100% - 16px);padding-right:42px}.detail-close{width:34px;height:36px;font-size:23px}.modal-panel{max-height:90dvh}.ticket-panel{height:90dvh}.modal-header,.modal-fields,.detail-scroll,.modal-footer{padding:12px 14px}.ticket-action-bar{gap:8px}.ticket-header{gap:6px}}
 @media(max-height:500px){.modal-header,.modal-footer{padding-top:8px;padding-bottom:8px}.ticket-footer{max-height:52%}.comment-composer textarea{min-height:40px}}
+
+.pagination{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:16px}.pagination .muted{white-space:nowrap}.history-more{width:100%;margin:0 0 12px;font-size:12px}

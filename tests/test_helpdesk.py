@@ -1,4 +1,5 @@
 import pytest
+import secrets
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -6,7 +7,8 @@ from backend.main import create_app
 from backend.db import User, LoginSession
 from backend.security import hash_password, token_hash
 
-PASSWORD = "SenhaTeste-123456"
+PASSWORD = secrets.token_urlsafe(24)
+NEW_PASSWORD = secrets.token_urlsafe(24)
 
 
 @pytest.fixture
@@ -120,7 +122,11 @@ def test_static_interface(client):
     assert "Content-Security-Policy" in r.headers
     assert client.get("/assets/styles.css").status_code == 200
     assert client.get("/assets/app.js").status_code == 200
-    assert client.get("/docs").status_code == 200
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
+    assert 'method="post" id="login-form"' in r.text
+    assert 'method="post" id="user-form"' in r.text
+    assert 'method="post" id="edit-user-form"' in r.text
 
 
 def test_database_persistence(tmp_path):
@@ -179,14 +185,14 @@ def test_admin_edit_user_and_session_revocation(client):
     assert r.json()["sessions_revoked"] is False
     assert client.get("/api/me", headers=ana).json()["department"] == "RH"
     assert client.patch(base, headers=admin, json={**payload, "password": "curta"}).status_code == 422
-    r = client.patch(base, headers=admin, json={**payload, "username": "ana.nova", "password": "NovaSenha-12345"})
+    r = client.patch(base, headers=admin, json={**payload, "username": "ana.nova", "password": NEW_PASSWORD})
     assert r.status_code == 200, r.text
     assert r.json()["sessions_revoked"] is True
     assert "password_hash" not in r.json()["user"]
     assert client.get("/api/me", headers=ana).status_code == 401
     assert client.get("/api/me", headers=bruno).status_code == 200
     assert client.post("/api/auth/login", json={"username": "ana.nova", "password": PASSWORD}).status_code == 401
-    assert client.post("/api/auth/login", json={"username": "ana.nova", "password": "NovaSenha-12345"}).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "ana.nova", "password": NEW_PASSWORD}).status_code == 200
 
 
 def test_role_change_preserves_admin_and_active_tickets(client):
@@ -313,3 +319,99 @@ def test_ticket_read_acknowledges_only_loaded_history(client):
     latest = max(h["id"] for h in client.get(base, headers=admin).json()["history"])
     assert client.post(base+f"/notifications/read?through_id={latest}", headers=admin).status_code == 204
     assert client.get("/api/notifications", headers=admin).json()["unread"] == 1
+
+
+def test_security_request_bounds(client):
+    assert client.post("/api/auth/login", content=b"x" * (65536 + 1),
+                       headers={"Content-Type": "application/json"}).status_code == 413
+    response = client.post("/api/auth/login", data={"username": "ana", "password": PASSWORD})
+    assert response.status_code == 422 and PASSWORD not in response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get("/").headers["Cache-Control"] == "no-store"
+
+
+def test_account_limit_survives_app_restart(tmp_path):
+    from backend.db import LoginAttempt
+    path = tmp_path / "limiter.sqlite3"
+    with TestClient(create_app(path)) as first:
+        with first.app.state.sessions() as db:
+            db.add(User(username="ana", name="Ana", department="TI", role="employee",
+                        password_hash=hash_password(PASSWORD)))
+            db.commit()
+        for _ in range(10):
+            assert first.post("/api/auth/login", json={"username":"ana","password":"errada"}).status_code == 401
+    with TestClient(create_app(path)) as second:
+        assert second.post("/api/auth/login", json={"username":"ANA","password":PASSWORD}).status_code == 429
+        with second.app.state.sessions() as db:
+            attempt = db.get(LoginAttempt, token_hash("ana"))
+            attempt.expires_at = 0
+            db.commit()
+        assert second.post("/api/auth/login", json={"username":"ana","password":PASSWORD}).status_code == 200
+
+
+def test_admin_audit_is_private(client):
+    admin = login(client, "admin")
+    ana = login(client, "ana")
+    assert client.get("/api/admin/audit").status_code == 401
+    assert client.get("/api/admin/audit", headers=ana).status_code == 403
+    payload = {"username":"auditado","name":"Auditado","department":"TI","role":"employee","password":PASSWORD}
+    created = client.post("/api/users", headers=admin, json=payload)
+    assert created.status_code == 201, created.text
+    target = created.json()["id"]
+    assert client.delete(f"/api/users/{target}", headers=admin).status_code == 200
+    assert client.post(f"/api/users/{target}/reactivate", headers=admin).status_code == 200
+    result = client.get("/api/admin/audit?limit=2", headers=admin)
+    assert result.status_code == 200 and PASSWORD not in result.text
+    assert [r["action"] for r in result.json()] == ["user_reactivated", "user_deactivated"]
+    previous = result.json()[-1]["id"]
+    page = client.get(f"/api/admin/audit?before_id={previous}", headers=admin).json()
+    assert page[0]["action"] == "user_created"
+
+
+def test_docs_explicit_opt_in(tmp_path):
+    with TestClient(create_app(tmp_path / "docs.sqlite3", enable_docs=True)) as c:
+        assert c.get("/docs").status_code == 200
+        assert c.get("/openapi.json").status_code == 200
+
+
+def test_ticket_pages_filters_and_dashboard(client):
+    from backend.db import Ticket
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    with client.app.state.sessions() as db:
+        owner = db.scalar(select(User).where(User.username == "ana"))
+        db.add_all([Ticket(title=f"Item {i}", description="Teste de paginação",
+                           category="hardware", priority="low", requester_id=owner.id)
+                    for i in range(55)])
+        db.commit()
+    first = client.get("/api/tickets?limit=50", headers=ana).json()
+    second = client.get("/api/tickets?limit=50&offset=50", headers=ana).json()
+    assert len(first) == 50 and len(second) == 5
+    assert first[-1]["id"] > second[0]["id"]
+    assert client.get("/api/tickets?limit=101", headers=ana).status_code == 422
+    assert len(client.get("/api/tickets?q=Item%2054", headers=ana).json()) == 1
+    assert client.get("/api/tickets?q=Item%2054", headers=bruno).json() == []
+    dashboard = client.get("/api/dashboard", headers=ana).json()
+    assert dashboard["total"] == 55 and len(dashboard["recent"]) == 5
+    assert len(client.get("/api/tickets/export.csv", headers=ana).text.splitlines()) == 56
+
+
+def test_history_pages_keep_access_scope(client):
+    from backend.db import History
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    ticket_id = new_ticket(client, ana)
+    base = f"/api/tickets/{ticket_id}"
+    with client.app.state.sessions() as db:
+        owner = db.scalar(select(User).where(User.username == "ana"))
+        db.add_all([History(ticket_id=ticket_id, author_id=owner.id, kind="comment", message=f"Mensagem {i}")
+                    for i in range(105)])
+        db.commit()
+    detail = client.get(base, headers=ana).json()
+    assert len(detail["history"]) == 100 and detail["history_has_more"]
+    before = detail["history"][0]["id"]
+    page = client.get(base+f"/history?before_id={before}", headers=ana).json()
+    assert len(page["items"]) == 6 and not page["has_more"]
+    assert page["items"][-1]["id"] < before
+    assert client.get(base+"/history", headers=bruno).status_code == 404
+    assert client.get(base+"/history?limit=101", headers=ana).status_code == 422

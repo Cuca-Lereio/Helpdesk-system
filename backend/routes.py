@@ -6,17 +6,17 @@ import time
 from collections import defaultdict, deque
 from threading import Lock
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.security import HTTPAuthorizationCredentials
-from fastapi.responses import Response, JSONResponse
-from sqlalchemy import select, update, delete, or_, exists, func, literal
+from fastapi.responses import Response, JSONResponse, StreamingResponse
+from sqlalchemy import select, update, delete, or_, exists, func, literal, cast, String
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
 
-from .db import User, Ticket, History, LoginSession, DisabledUser, NotificationRead, now
+from .db import User, Ticket, History, LoginSession, DisabledUser, NotificationRead, LoginAttempt, AdminAudit, now
 from .security import (hash_password, verify_password, token_hash, current_user,
-                       admin_user, get_db, session_token, SESSION_COOKIE, SESSION_SECONDS)
+                       admin_user, write_user, write_admin, get_db, session_token, SESSION_COOKIE, SESSION_SECONDS)
 from .schemas import Login, UserCreate, UserUpdate, TicketCreate, Assignment, AssignmentChange, StatusChange, Comment
 
 router = APIRouter(prefix="/api")
@@ -55,6 +55,22 @@ def ticket_data(db, t):
             "assignee": assignee.name if assignee else None}
 
 
+def ticket_rows(user):
+    requester = aliased(User)
+    assignee = aliased(User)
+    return (select(Ticket, requester.name, requester.department, assignee.name)
+            .join(requester, requester.id == Ticket.requester_id)
+            .outerjoin(assignee, assignee.id == Ticket.assignee_id)
+            .where(scope(user)))
+
+
+def row_data(row):
+    t, requester, department, assignee = row
+    return {**{k: getattr(t, k) for k in ("id", "title", "description", "category",
+              "priority", "status", "requester_id", "assignee_id", "created_at", "updated_at")},
+            "requester": requester, "department": department, "assignee": assignee}
+
+
 def record(db, ticket_id, user, kind, message):
     db.add(History(ticket_id=ticket_id, author_id=user.id, kind=kind, message=message))
 
@@ -65,7 +81,9 @@ def can_manage(user, ticket):
 
 class LoginLimiter:
     """Small per-process IP rate limiter for local/single-worker deployment."""
-    def __init__(self):
+    def __init__(self, limit=10, window=60):
+        self.limit = limit
+        self.window = window
         self.attempts = defaultdict(deque)
         self.lock = Lock()
 
@@ -74,21 +92,43 @@ class LoginLimiter:
         with self.lock:
             for key in list(self.attempts):
                 q = self.attempts[key]
-                while q and now_time - q[0] >= 60:
+                while q and now_time - q[0] >= self.window:
                     q.popleft()
                 if not q:
                     del self.attempts[key]
             if ip not in self.attempts and len(self.attempts) >= 4096:
                 raise HTTPException(429, "Tente novamente em instantes.")
             q = self.attempts[ip]
-            if len(q) >= 10:
-                raise HTTPException(429, "Muitas tentativas. Aguarde um minuto.")
+            if len(q) >= self.limit:
+                raise HTTPException(429, "Muitas solicitações. Aguarde um minuto.", headers={"Retry-After": str(self.window)})
             q.append(now_time)
+
+
+def limit_account(db, username):
+    # Fixed window shared by all app processes using this SQLite database.
+    timestamp = int(time.time())
+    db.execute(delete(LoginAttempt).where(LoginAttempt.expires_at <= timestamp))
+    key = token_hash(username.lower())
+    result = db.execute(sqlite_insert(LoginAttempt).values(
+        account_hash=key, attempts=1, expires_at=timestamp + 300
+    ).on_conflict_do_update(
+        index_elements=[LoginAttempt.account_hash],
+        set_={"attempts": LoginAttempt.attempts + 1},
+        where=LoginAttempt.attempts < 10))
+    db.commit()
+    if result.rowcount != 1:
+        raise HTTPException(429, "Muitas tentativas. Tente novamente em alguns minutos.",
+                            headers={"Retry-After": "300"})
+
+
+def audit(db, actor, target, action):
+    db.add(AdminAudit(actor_id=actor.id, target_id=target.id, action=action))
 
 
 @router.post("/auth/login")
 def login(payload: Login, request: Request, db: Session = Depends(get_db)):
     request.app.state.limiter.check(request.client.host if request.client else "local")
+    limit_account(db, payload.username)
     user = db.scalar(select(User).where(User.username == payload.username.lower()))
     verified_hash = user.password_hash if user else DUMMY_HASH
     valid = verify_password(payload.password, verified_hash)
@@ -117,7 +157,7 @@ def login(payload: Login, request: Request, db: Session = Depends(get_db)):
 
 @router.post("/auth/logout", status_code=204)
 def logout(token: str | None = Depends(session_token),
-           db: Session = Depends(get_db), user: User = Depends(current_user)):
+           db: Session = Depends(get_db), user: User = Depends(write_user)):
     db.execute(delete(LoginSession).where(LoginSession.token_hash == token_hash(token)))
     db.commit()
     response = Response(status_code=204)
@@ -137,11 +177,13 @@ def users(db: Session = Depends(get_db), user: User = Depends(admin_user)):
 
 
 @router.post("/users", status_code=201)
-def create_user(payload: UserCreate, db: Session = Depends(get_db), user: User = Depends(admin_user)):
+def create_user(payload: UserCreate, db: Session = Depends(get_db), user: User = Depends(write_admin)):
     new = User(username=payload.username.lower(), name=payload.name, department=payload.department,
                role=payload.role, password_hash=hash_password(payload.password))
     db.add(new)
     try:
+        db.flush()
+        audit(db, user, new, "user_created")
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -151,7 +193,7 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db), user: User =
 
 @router.patch("/users/{user_id}")
 def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
-              user: User = Depends(admin_user)):
+              user: User = Depends(write_admin)):
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(404, "Usuário não encontrado.")
@@ -178,6 +220,7 @@ def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
             raise HTTPException(409, "Não foi possível alterar o perfil. Remova ou transfira os chamados não encerrados e tente novamente.")
         if revoke:
             db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
+        audit(db, user, target, "user_access_changed" if revoke else "user_profile_updated")
         db.commit()
         db.refresh(target)
     except IntegrityError:
@@ -187,7 +230,7 @@ def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
 
 
 @router.delete("/users/{user_id}")
-def deactivate_user(user_id: int, db: Session = Depends(get_db), user: User = Depends(admin_user)):
+def deactivate_user(user_id: int, db: Session = Depends(get_db), user: User = Depends(write_admin)):
     if user_id == user.id:
         raise HTTPException(409, "Você não pode desativar sua própria conta.")
     # Acquire the SQLite writer lock and recheck the acting administrator.
@@ -210,12 +253,13 @@ def deactivate_user(user_id: int, db: Session = Depends(get_db), user: User = De
         t.status = "open"
         t.updated_at = now()
         record(db, t.id, user, "unassigned", "Responsável desativado: " + target.name + ". Chamado devolvido à fila de abertos.")
+    audit(db, user, target, "user_deactivated")
     db.commit()
     return {"released": len(assigned)}
 
 
 @router.post("/users/{user_id}/reactivate")
-def reactivate_user(user_id: int, db: Session = Depends(get_db), user: User = Depends(admin_user)):
+def reactivate_user(user_id: int, db: Session = Depends(get_db), user: User = Depends(write_admin)):
     locked = db.execute(update(User).where(User.id == user.id, User.role == "admin",
         ~exists(select(DisabledUser.user_id).where(DisabledUser.user_id == user.id)))
         .values(role="admin"))
@@ -225,8 +269,20 @@ def reactivate_user(user_id: int, db: Session = Depends(get_db), user: User = De
     if disabled is None:
         raise HTTPException(404, "Conta desativada não encontrada.")
     db.delete(disabled)
+    audit(db, user, db.get(User, user_id), "user_reactivated")
     db.commit()
     return {"message": "Usuário reativado."}
+
+
+@router.get("/admin/audit")
+def admin_audit(before_id: int | None = Query(default=None, gt=0),
+                limit: int = Query(default=50, ge=1, le=100),
+                db: Session = Depends(get_db), user: User = Depends(admin_user)):
+    stmt = select(AdminAudit)
+    if before_id is not None:
+        stmt = stmt.where(AdminAudit.id < before_id)
+    return [{k: getattr(entry, k) for k in ("id", "actor_id", "target_id", "action", "created_at")}
+            for entry in db.scalars(stmt.order_by(AdminAudit.id.desc()).limit(limit))]
 
 
 def notification_scope(user):
@@ -262,7 +318,7 @@ def notifications(db: Session = Depends(get_db), user: User = Depends(current_us
 
 
 @router.post("/notifications/read-all", status_code=204)
-def read_notifications(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def read_notifications(db: Session = Depends(get_db), user: User = Depends(write_user)):
     rows = select(literal(user.id), History.id).join(Ticket, Ticket.id == History.ticket_id).where(
         *notification_conditions(user), unread_condition(user))
     db.execute(sqlite_insert(NotificationRead).from_select(["user_id", "history_id"], rows)
@@ -272,7 +328,7 @@ def read_notifications(db: Session = Depends(get_db), user: User = Depends(curre
 
 
 @router.post("/notifications/{history_id}/read", status_code=204)
-def read_notification(history_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def read_notification(history_id: int, db: Session = Depends(get_db), user: User = Depends(write_user)):
     rows = select(literal(user.id), History.id).join(Ticket, Ticket.id == History.ticket_id).where(
         History.id == history_id, *notification_conditions(user))
     db.execute(sqlite_insert(NotificationRead).from_select(["user_id", "history_id"], rows)
@@ -283,7 +339,7 @@ def read_notification(history_id: int, db: Session = Depends(get_db), user: User
 
 @router.post("/tickets/{ticket_id}/notifications/read", status_code=204)
 def read_ticket_notifications(ticket_id: int, through_id: int, db: Session = Depends(get_db),
-                              user: User = Depends(current_user)):
+                              user: User = Depends(write_user)):
     get_ticket(db, user, ticket_id)
     # Acknowledge only history already fetched by this browser, not later replies.
     rows = select(literal(user.id), History.id).join(Ticket, Ticket.id == History.ticket_id).where(
@@ -296,18 +352,26 @@ def read_ticket_notifications(ticket_id: int, through_id: int, db: Session = Dep
 
 
 @router.get("/tickets")
-def tickets(status: str | None = None, priority: str | None = None,
+def tickets(status: str | None = Query(default=None, max_length=20),
+            priority: str | None = Query(default=None, max_length=20),
+            q: str | None = Query(default=None, max_length=120),
+            limit: int = Query(default=100, ge=1, le=100),
+            offset: int = Query(default=0, ge=0, le=1000000),
             db: Session = Depends(get_db), user: User = Depends(current_user)):
-    stmt = select(Ticket).where(scope(user))
+    stmt = ticket_rows(user)
     if status:
         stmt = stmt.where(Ticket.status == status)
     if priority:
         stmt = stmt.where(Ticket.priority == priority)
-    return [ticket_data(db, t) for t in db.scalars(stmt.order_by(Ticket.id.desc()))]
+    if q and q.strip():
+        term = q.strip().lower()
+        stmt = stmt.where(or_(func.lower(Ticket.title).contains(term, autoescape=True),
+                              cast(Ticket.id, String).contains(term, autoescape=True)))
+    return [row_data(row) for row in db.execute(stmt.order_by(Ticket.id.desc()).limit(limit).offset(offset))]
 
 
 @router.post("/tickets", status_code=201)
-def create_ticket(payload: TicketCreate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_ticket(payload: TicketCreate, db: Session = Depends(get_db), user: User = Depends(write_user)):
     t = Ticket(**payload.model_dump(), requester_id=user.id, status="open")
     db.add(t)
     db.flush()
@@ -320,10 +384,13 @@ def create_ticket(payload: TicketCreate, db: Session = Depends(get_db), user: Us
 def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
     counts = dict.fromkeys(STATUSES, 0)
     categories = dict.fromkeys(("software", "hardware", "network", "access", "other"), 0)
-    for status, category in db.execute(select(Ticket.status, Ticket.category).where(scope(user))):
-        counts[status] += 1
-        categories[category] += 1
-    return {"counts": counts, "categories": categories, "total": sum(counts.values())}
+    stmt = (select(Ticket.status, Ticket.category, func.count(Ticket.id))
+            .where(scope(user)).group_by(Ticket.status, Ticket.category))
+    for status, category, amount in db.execute(stmt):
+        counts[status] += amount
+        categories[category] += amount
+    recent = [row_data(row) for row in db.execute(ticket_rows(user).order_by(Ticket.id.desc()).limit(5))]
+    return {"counts": counts, "categories": categories, "total": sum(counts.values()), "recent": recent}
 
 
 def csv_cell(value):
@@ -335,30 +402,64 @@ def csv_cell(value):
 
 
 @router.get("/tickets/export.csv")
-def export_tickets(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    output = io.StringIO()
-    writer = csv.writer(output, delimiter=";")
-    writer.writerow(["ID", "Título", "Categoria", "Prioridade", "Status", "Solicitante", "Setor", "Técnico", "Abertura"])
-    for t in db.scalars(select(Ticket).where(scope(user)).order_by(Ticket.id)):
-        row = ticket_data(db, t)
-        writer.writerow([csv_cell(row[k]) for k in ("id", "title", "category", "priority", "status",
-                         "requester", "department", "assignee", "created_at")])
-    return Response("\ufeff" + output.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": 'attachment; filename="chamados.csv"'})
+def export_tickets(request: Request, user: User = Depends(current_user)):
+    # A separate session belongs to the streaming generator, not the request dependency.
+    stmt = ticket_rows(user).order_by(Ticket.id).execution_options(yield_per=100)
+    sessions = request.app.state.sessions
+
+    def generate():
+        output = io.StringIO()
+        writer = csv.writer(output, delimiter=";")
+
+        def line(values):
+            output.seek(0)
+            output.truncate()
+            writer.writerow(values)
+            return output.getvalue()
+
+        yield "\ufeff" + line(["ID", "Título", "Categoria", "Prioridade", "Status", "Solicitante", "Setor", "Técnico", "Abertura"])
+        with sessions() as db:
+            for result in db.execute(stmt):
+                row = row_data(result)
+                yield line([csv_cell(row[k]) for k in ("id", "title", "category", "priority", "status",
+                           "requester", "department", "assignee", "created_at")])
+
+    return StreamingResponse(generate(), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": 'attachment; filename="chamados.csv"'})
+
+
+def history_page(db, ticket_id, before_id=None, limit=100):
+    stmt = (select(History, User.name).join(User, User.id == History.author_id)
+            .where(History.ticket_id == ticket_id))
+    if before_id is not None:
+        stmt = stmt.where(History.id < before_id)
+    rows = list(db.execute(stmt.order_by(History.id.desc()).limit(limit + 1)))
+    return {"items": [{"id": h.id, "author": author, "kind": h.kind,
+                       "message": h.message, "created_at": h.created_at}
+                      for h, author in reversed(rows[:limit])],
+            "has_more": len(rows) > limit}
 
 
 @router.get("/tickets/{ticket_id}")
 def detail(ticket_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     t = get_ticket(db, user, ticket_id)
     result = ticket_data(db, t)
-    result["history"] = [{"id": h.id, "author": db.get(User, h.author_id).name, "kind": h.kind,
-                          "message": h.message, "created_at": h.created_at}
-                         for h in db.scalars(select(History).where(History.ticket_id == t.id).order_by(History.id))]
+    page = history_page(db, t.id)
+    result["history"] = page["items"]
+    result["history_has_more"] = page["has_more"]
     return result
 
 
+@router.get("/tickets/{ticket_id}/history")
+def ticket_history(ticket_id: int, before_id: int | None = Query(default=None, gt=0),
+                   limit: int = Query(default=100, ge=1, le=100),
+                   db: Session = Depends(get_db), user: User = Depends(current_user)):
+    t = get_ticket(db, user, ticket_id)
+    return history_page(db, t.id, before_id, limit)
+
+
 @router.post("/tickets/{ticket_id}/assign")
-def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), user: User = Depends(write_user)):
     if user.role not in ("admin", "technician"):
         raise HTTPException(403, "Somente a equipe técnica pode assumir chamados.")
     t = get_ticket(db, user, ticket_id)
@@ -381,7 +482,7 @@ def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), u
 
 @router.patch("/tickets/{ticket_id}/assignment")
 def change_assignment(ticket_id: int, payload: AssignmentChange,
-                      db: Session = Depends(get_db), user: User = Depends(admin_user)):
+                      db: Session = Depends(get_db), user: User = Depends(write_admin)):
     t = get_ticket(db, user, ticket_id)
     if t.status == "closed":
         raise HTTPException(409, "Chamados encerrados não podem ser reatribuídos.")
@@ -420,7 +521,7 @@ def change_assignment(ticket_id: int, payload: AssignmentChange,
 
 @router.patch("/tickets/{ticket_id}/status")
 def change_status(ticket_id: int, payload: StatusChange, db: Session = Depends(get_db),
-                  user: User = Depends(current_user)):
+                  user: User = Depends(write_user)):
     t = get_ticket(db, user, ticket_id)
     if not can_manage(user, t):
         raise HTTPException(403, "Sem permissão para alterar o status.")
@@ -441,7 +542,7 @@ def change_status(ticket_id: int, payload: StatusChange, db: Session = Depends(g
 
 @router.post("/tickets/{ticket_id}/comments", status_code=201)
 def comment(ticket_id: int, payload: Comment, db: Session = Depends(get_db),
-            user: User = Depends(current_user)):
+            user: User = Depends(write_user)):
     t = get_ticket(db, user, ticket_id)
     if t.requester_id != user.id and not can_manage(user, t):
         raise HTTPException(403, "Sem permissão para comentar neste chamado.")
