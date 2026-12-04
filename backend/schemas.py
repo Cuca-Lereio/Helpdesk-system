@@ -28,6 +28,10 @@ class UserCreate(Payload):
     role: Role = "employee"
 
 
+class UserUpdate(UserCreate):
+    password: Password | None = None
+
+
 class TicketCreate(Payload):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=120)]
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=4000)]

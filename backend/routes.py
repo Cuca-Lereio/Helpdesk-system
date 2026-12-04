@@ -9,14 +9,14 @@ from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import Response
-from sqlalchemy import select, update, delete, or_
+from sqlalchemy import select, update, delete, or_, exists
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .db import User, Ticket, History, LoginSession, now
 from .security import (hash_password, verify_password, token_hash, current_user,
                        admin_user, get_db, bearer)
-from .schemas import Login, UserCreate, TicketCreate, Assignment, AssignmentChange, StatusChange, Comment
+from .schemas import Login, UserCreate, UserUpdate, TicketCreate, Assignment, AssignmentChange, StatusChange, Comment
 
 router = APIRouter(prefix="/api")
 DUMMY_HASH = "00" * 16 + ":" + "00" * 32
@@ -89,12 +89,16 @@ class LoginLimiter:
 def login(payload: Login, request: Request, db: Session = Depends(get_db)):
     request.app.state.limiter.check(request.client.host if request.client else "local")
     user = db.scalar(select(User).where(User.username == payload.username.lower()))
-    valid = verify_password(payload.password, user.password_hash if user else DUMMY_HASH)
+    verified_hash = user.password_hash if user else DUMMY_HASH
+    valid = verify_password(payload.password, verified_hash)
     if not user or not valid:
         raise HTTPException(401, "Usuário ou senha incorretos.")
     token = secrets.token_urlsafe(32)
     timestamp = int(time.time())
     db.execute(delete(LoginSession).where(LoginSession.expires_at <= timestamp))
+    db.refresh(user)
+    if user.password_hash != verified_hash or user.username != payload.username.lower():
+        raise HTTPException(401, "Usuário ou senha incorretos.")
     db.add(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=timestamp + 8 * 3600))
     db.commit()
     return {"token": token, "user": user_data(user)}
@@ -129,6 +133,42 @@ def create_user(payload: UserCreate, db: Session = Depends(get_db), user: User =
         db.rollback()
         raise HTTPException(409, "Nome de usuário já utilizado.") from None
     return user_data(new)
+
+
+@router.patch("/users/{user_id}")
+def edit_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db),
+              user: User = Depends(admin_user)):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(404, "Usuário não encontrado.")
+    if target.id == user.id and payload.role != target.role:
+        raise HTTPException(409, "Você não pode alterar seu próprio perfil de acesso.")
+    old_role = target.role
+    username = payload.username.lower()
+    revoke = (username != target.username or payload.role != old_role or payload.password is not None)
+    changes = {"username": username, "name": payload.name, "department": payload.department,
+               "role": payload.role}
+    if payload.password is not None:
+        changes["password_hash"] = hash_password(payload.password)
+    actor = aliased(User)
+    conditions = [User.id == user_id, User.role == old_role,
+                  exists(select(actor.id).where(actor.id == user.id, actor.role == "admin"))]
+    if old_role == "technician" and payload.role != "technician":
+        conditions.append(~exists(select(Ticket.id).where(
+            Ticket.assignee_id == user_id, Ticket.status != "closed")))
+    try:
+        changed = db.execute(update(User).where(*conditions).values(**changes)
+                             .execution_options(synchronize_session=False))
+        if changed.rowcount != 1:
+            raise HTTPException(409, "Não foi possível alterar o perfil. Remova ou transfira os chamados não encerrados e tente novamente.")
+        if revoke:
+            db.execute(delete(LoginSession).where(LoginSession.user_id == user_id))
+        db.commit()
+        db.refresh(target)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Nome de usuário já utilizado.") from None
+    return {"user": user_data(target), "sessions_revoked": revoke}
 
 
 @router.get("/tickets")
@@ -205,7 +245,7 @@ def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), u
     if not target or target.role != "technician":
         raise HTTPException(400, "Selecione um técnico válido.")
     changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == "open",
-                         Ticket.assignee_id.is_(None)).values(assignee_id=target.id,
+                         Ticket.assignee_id.is_(None), exists(select(User.id).where(User.id == target.id, User.role == "technician"))).values(assignee_id=target.id,
                          status="in_progress", updated_at=now()))
     if changed.rowcount != 1:
         raise HTTPException(409, "O chamado já foi atribuído ou não está aberto.")
@@ -231,9 +271,11 @@ def change_assignment(ticket_id: int, payload: AssignmentChange,
     # Removing the assignee returns the ticket to the open queue.
     # Transferring preserves the current status except when assigning an open ticket.
     next_status = "open" if target is None else ("in_progress" if t.status == "open" else t.status)
-    changed = db.execute(update(Ticket).where(
-        Ticket.id == t.id, Ticket.status == t.status, Ticket.assignee_id == previous
-    ).values(assignee_id=target.id if target else None, status=next_status, updated_at=now()))
+    conditions = [Ticket.id == t.id, Ticket.status == t.status, Ticket.assignee_id == previous]
+    if target:
+        conditions.append(exists(select(User.id).where(User.id == target.id, User.role == "technician")))
+    changed = db.execute(update(Ticket).where(*conditions)
+                         .values(assignee_id=target.id if target else None, status=next_status, updated_at=now()))
     if changed.rowcount != 1:
         raise HTTPException(409, "O chamado foi atualizado. Tente novamente.")
     if target is None:

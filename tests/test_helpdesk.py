@@ -162,3 +162,49 @@ def test_admin_can_transfer_and_remove_assignee(client):
     assert client.patch(base+"/assignment", headers=admin, json={"technician_id": None}).status_code == 409
     kinds = [h["kind"] for h in client.get(base, headers=admin).json()["history"]]
     assert "reassigned" in kinds and "unassigned" in kinds
+
+
+def test_admin_edit_user_and_session_revocation(client):
+    admin = login(client, "admin")
+    ana = login(client, "ana")
+    bruno = login(client, "bruno")
+    users = {u["username"]: u for u in client.get("/api/users", headers=admin).json()}
+    base = f"/api/users/{users['ana']['id']}"
+    payload = {"username": "ana", "name": "Ana Silva", "department": "RH", "role": "employee"}
+    assert client.patch(base, headers=ana, json=payload).status_code == 403
+    assert client.patch(base, headers=admin, json={**payload, "username": "bruno"}).status_code == 409
+    r = client.patch(base, headers=admin, json=payload)
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["name"] == "Ana Silva"
+    assert r.json()["sessions_revoked"] is False
+    assert client.get("/api/me", headers=ana).json()["department"] == "RH"
+    assert client.patch(base, headers=admin, json={**payload, "password": "curta"}).status_code == 422
+    r = client.patch(base, headers=admin, json={**payload, "username": "ana.nova", "password": "NovaSenha-12345"})
+    assert r.status_code == 200, r.text
+    assert r.json()["sessions_revoked"] is True
+    assert "password_hash" not in r.json()["user"]
+    assert client.get("/api/me", headers=ana).status_code == 401
+    assert client.get("/api/me", headers=bruno).status_code == 200
+    assert client.post("/api/auth/login", json={"username": "ana.nova", "password": PASSWORD}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "ana.nova", "password": "NovaSenha-12345"}).status_code == 200
+
+
+def test_role_change_preserves_admin_and_active_tickets(client):
+    admin = login(client, "admin")
+    tech = login(client, "tecnico")
+    ana = login(client, "ana")
+    users = {u["username"]: u for u in client.get("/api/users", headers=admin).json()}
+    admin_payload = {"username": "admin", "name": "Administrador", "department": "TI", "role": "employee"}
+    assert client.patch(f"/api/users/{users['admin']['id']}", headers=admin, json=admin_payload).status_code == 409
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    endpoint = f"/api/users/{users['tecnico']['id']}"
+    payload = {"username": "tecnico", "name": "Técnico", "department": "TI", "role": "employee"}
+    assert client.patch(endpoint, headers=admin, json=payload).status_code == 409
+    assert client.patch(base+"/assignment", headers=admin, json={"technician_id": None}).status_code == 200
+    r = client.patch(endpoint, headers=admin, json=payload)
+    assert r.status_code == 200, r.text
+    assert r.json()["sessions_revoked"] is True
+    assert client.get("/api/me", headers=tech).status_code == 401
+    assert client.get("/api/me", headers=login(client, "tecnico")).json()["role"] == "employee"
+    assert client.get(base, headers=admin).json()["history"][1]["kind"] == "assigned"
