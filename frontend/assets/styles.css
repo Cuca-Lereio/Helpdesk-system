@@ -16,6 +16,4 @@
 .detail-scroll{max-height:88vh;max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
 .detail-close{position:absolute;top:0;right:0;display:grid;place-items:center;width:40px;height:40px;padding:0;border:1px solid #a35361;border-radius:10px;background:#572e38;color:#ffd2d7;font-size:26px;line-height:1;transition:background .15s}
 .detail-close:hover{background:#763b48;color:#fff}
-.comment-shortcuts{display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin:0}
-.comment-shortcuts kbd{font:inherit;color:var(--text);border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:2px 5px}
 @media(max-width:480px){#detail-dialog{width:calc(100% - 16px);padding-right:42px}.detail-close{width:34px;height:36px;font-size:23px}.detail-scroll{padding:16px;max-height:90dvh}}
