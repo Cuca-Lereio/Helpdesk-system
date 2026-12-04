@@ -42,7 +42,7 @@ Ao remover o responsável, o chamado retorna à fila de abertos. A transferênci
 
 ## Segurança
 
-Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito horas; apenas o hash do token é persistido. O token de acesso permanece na memória do navegador, e atualizar a página exige novo login. Alterar o login, a senha ou o perfil de uma conta revoga suas sessões. Administradores não podem alterar o próprio perfil; técnicos com chamados não encerrados devem transferir ou remover a atribuição antes de mudar de perfil. As permissões são verificadas pelo servidor, não apenas pela interface.
+Senhas usam PBKDF2-HMAC-SHA256 com salt individual. As sessões expiram em oito horas; apenas o hash do token é persistido. A interface usa um cookie HttpOnly com SameSite=Strict e Secure em HTTPS, sem armazenamento de tokens no localStorage. Requisições de alteração autenticadas por cookie exigem um cabeçalho próprio da aplicação. O acesso por token Bearer continua disponível para clientes da API. Atualizar a página restaura uma sessão válida. Alterar o login, a senha ou o perfil de uma conta revoga suas sessões. Administradores não podem alterar o próprio perfil; técnicos com chamados não encerrados devem transferir ou remover a atribuição antes de mudar de perfil. As permissões são verificadas pelo servidor, não apenas pela interface.
 
 O banco de dados fica fora da pasta pública. O CSV trata valores que poderiam ser interpretados como fórmulas. O login possui limitação de tentativas por IP em memória, adequada à execução local com um processo.
 
