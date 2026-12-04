@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from .db import User, Ticket, History, LoginSession, now
 from .security import (hash_password, verify_password, token_hash, current_user,
                        admin_user, get_db, bearer)
-from .schemas import Login, UserCreate, TicketCreate, Assignment, StatusChange, Comment
+from .schemas import Login, UserCreate, TicketCreate, Assignment, AssignmentChange, StatusChange, Comment
 
 router = APIRouter(prefix="/api")
 DUMMY_HASH = "00" * 16 + ":" + "00" * 32
@@ -215,6 +215,42 @@ def assign(ticket_id: int, payload: Assignment, db: Session = Depends(get_db), u
     return ticket_data(db, t)
 
 
+@router.patch("/tickets/{ticket_id}/assignment")
+def change_assignment(ticket_id: int, payload: AssignmentChange,
+                      db: Session = Depends(get_db), user: User = Depends(admin_user)):
+    t = get_ticket(db, user, ticket_id)
+    if t.status == "closed":
+        raise HTTPException(409, "Chamados encerrados não podem ser reatribuídos.")
+    previous = t.assignee_id
+    if previous == payload.technician_id:
+        raise HTTPException(409, "O responsável permanece o mesmo.")
+    former = db.get(User, previous) if previous else None
+    target = db.get(User, payload.technician_id) if payload.technician_id else None
+    if payload.technician_id is not None and (not target or target.role != "technician"):
+        raise HTTPException(400, "Selecione um técnico válido.")
+    # Removing the assignee returns the ticket to the open queue.
+    # Transferring preserves the current status except when assigning an open ticket.
+    next_status = "open" if target is None else ("in_progress" if t.status == "open" else t.status)
+    changed = db.execute(update(Ticket).where(
+        Ticket.id == t.id, Ticket.status == t.status, Ticket.assignee_id == previous
+    ).values(assignee_id=target.id if target else None, status=next_status, updated_at=now()))
+    if changed.rowcount != 1:
+        raise HTTPException(409, "O chamado foi atualizado. Tente novamente.")
+    if target is None:
+        message = "Responsável removido: " + former.name + ". Chamado devolvido à fila de abertos."
+        kind = "unassigned"
+    elif former is None:
+        message = "Atendimento atribuído a " + target.name + "."
+        kind = "assigned"
+    else:
+        message = "Responsável alterado de " + former.name + " para " + target.name + "."
+        kind = "reassigned"
+    record(db, t.id, user, kind, message)
+    db.commit()
+    db.refresh(t)
+    return ticket_data(db, t)
+
+
 @router.patch("/tickets/{ticket_id}/status")
 def change_status(ticket_id: int, payload: StatusChange, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
@@ -224,7 +260,8 @@ def change_status(ticket_id: int, payload: StatusChange, db: Session = Depends(g
     previous = t.status
     if payload.status not in TRANSITIONS[previous]:
         raise HTTPException(409, "Transição de status inválida.")
-    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == previous)
+    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status == previous,
+                         Ticket.assignee_id == t.assignee_id)
                          .values(status=payload.status, updated_at=now()))
     if changed.rowcount != 1:
         raise HTTPException(409, "O chamado foi atualizado. Recarregue.")
@@ -243,10 +280,11 @@ def comment(ticket_id: int, payload: Comment, db: Session = Depends(get_db),
         raise HTTPException(403, "Sem permissão para comentar neste chamado.")
     if t.status == "closed":
         raise HTTPException(409, "Chamado encerrado.")
-    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status != "closed")
+    changed = db.execute(update(Ticket).where(Ticket.id == t.id, Ticket.status != "closed",
+                         Ticket.assignee_id == t.assignee_id)
                          .values(updated_at=now()))
     if changed.rowcount != 1:
-        raise HTTPException(409, "Chamado encerrado.")
+        raise HTTPException(409, "O chamado foi atualizado ou encerrado. Tente novamente.")
     record(db, t.id, user, "comment", payload.message)
     db.commit()
     return {"message": "Comentário registrado."}

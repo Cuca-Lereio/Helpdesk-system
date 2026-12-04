@@ -5,7 +5,8 @@ Sistema web de gerenciamento de chamados e suporte técnico, desenvolvido em Pyt
 ## Funcionalidades
 
 - Autenticação e três perfis de acesso: funcionário, técnico e administrador.
-- Abertura, atribuição e acompanhamento de chamados.
+- Abertura, atribuição, transferência e remoção de responsáveis.
+- Atualização automática do painel e dos chamados a cada cinco segundos, enquanto a aba está ativa.
 - Prioridades, categorias, histórico de comentários e status.
 - Dashboard com indicadores, filtros e exportação CSV.
 - Cadastro de usuários pela administração.

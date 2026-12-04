@@ -132,3 +132,33 @@ def test_database_persistence(tmp_path):
         new_ticket(first, login(first, "ana"))
     with TestClient(create_app(path)) as second:
         assert len(second.get("/api/tickets", headers=login(second, "ana")).json()) == 1
+
+
+def test_admin_can_transfer_and_remove_assignee(client):
+    ana = login(client, "ana")
+    admin = login(client, "admin")
+    tech = login(client, "tecnico")
+    other = login(client, "outrotecnico")
+    users = {u["username"]: u["id"] for u in client.get("/api/users", headers=admin).json()}
+    base = f"/api/tickets/{new_ticket(client, ana)}"
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    assert client.patch(base+"/assignment", headers=tech, json={"technician_id": None}).status_code == 403
+    assert client.patch(base+"/assignment", headers=ana, json={"technician_id": None}).status_code == 403
+    assert client.patch(base+"/assignment", headers=admin, json={}).status_code == 422
+    assert client.patch(base+"/assignment", headers=admin, json={"technician_id": users["ana"]}).status_code == 400
+    r = client.patch(base+"/assignment", headers=admin, json={"technician_id": users["outrotecnico"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["assignee_id"] == users["outrotecnico"]
+    assert r.json()["status"] == "in_progress"
+    assert client.get(base, headers=tech).status_code == 404
+    assert client.get(base, headers=other).status_code == 200
+    assert client.patch(base+"/status", headers=other, json={"status": "resolved"}).status_code == 200
+    r = client.patch(base+"/assignment", headers=admin, json={"technician_id": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "open" and r.json()["assignee_id"] is None
+    assert client.post(base+"/assign", headers=tech, json={}).status_code == 200
+    assert client.patch(base+"/status", headers=tech, json={"status": "resolved"}).status_code == 200
+    assert client.patch(base+"/status", headers=admin, json={"status": "closed"}).status_code == 200
+    assert client.patch(base+"/assignment", headers=admin, json={"technician_id": None}).status_code == 409
+    kinds = [h["kind"] for h in client.get(base, headers=admin).json()["history"]]
+    assert "reassigned" in kinds and "unassigned" in kinds
