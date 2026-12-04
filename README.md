@@ -11,6 +11,7 @@ Sistema web de gerenciamento de chamados e suporte técnico, desenvolvido em Pyt
 - Dashboard com indicadores, filtros e exportação CSV.
 - Cadastro, edição, desativação e reativação de usuários pela administração, com redefinição de senha.
 - Notificações de novas respostas com leitura individual e atualização automática.
+- Atalhos de comentários: Enter envia; Shift + Enter insere uma nova linha.
 - Interface responsiva e documentação interativa da API.
 
 ## Tecnologias
@@ -67,6 +68,6 @@ docs/
 
 ## Estado do projeto
 
-Versão 0.2.2, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
+Versão 0.2.3, com execução local e acesso remoto testado em rede privada. A aplicação requer um servidor Python; não é hospedável somente pelo GitHub Pages.
 
 Licença MIT.
