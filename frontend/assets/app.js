@@ -8,6 +8,8 @@ const labels = {
 };
 let token = null, user = null, allTickets = [], allUsers = [], selected = null;
 const SYNC_INTERVAL = 5000;
+const ticketScrollPositions = new Map();
+const nearBottom = el => el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
 let editingUser = null;
 let notificationsSnapshot = null;
 let busy = 0, polling = false, refreshRevision = 0, detailRevision = 0, detailPending = 0;
@@ -37,6 +39,7 @@ function notify(message, bad=false) {
   $("notice").hidden = !message;
 }
 function resetSession() {
+  ticketScrollPositions.clear();
   token = null; user = null; allTickets = []; allUsers = []; selected = null; editingUser = null;
   $("edit-user-form").reset();
   refreshRevision++; detailRevision++;
@@ -313,6 +316,12 @@ $("export").addEventListener("click",async()=>{
     const url=URL.createObjectURL(await r.blob());const a=node("a");a.href=url;a.download="chamados.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }catch(e){notify(e.message,true);}
 });
+function rememberTicketScroll(){
+  if(selected===null || !$("detail-dialog").open)return;
+  const scroll=$("detail-scroll");
+  ticketScrollPositions.set(selected,{top:scroll.scrollTop,follow:nearBottom(scroll)});
+}
+$("detail-scroll").addEventListener("scroll",rememberTicketScroll,{passive:true});
 $("detail-dialog").addEventListener("close",()=>{
   if($("detail-dialog").open) return;
   selected=null; detailRevision++; detailActionsSnapshot=null; historySnapshot=null;
@@ -332,7 +341,7 @@ function confirmAction(title,message,accept,style="danger"){
     dialog.showModal();
   });
 }
-async function openDetail(id,{background=false}={}){
+async function openDetail(id,{background=false,followLatest=false}={}){
   const dialog=$("detail-dialog");
   if(!token || !user || (background && (!dialog.open || selected!==id))) return;
   const active=token, revision=++detailRevision;
@@ -352,6 +361,11 @@ async function openDetail(id,{background=false}={}){
   }
   if(active!==token || revision!==detailRevision || (background && (busy || !dialog.open || selected!==id)))return;
   const newDetail=!dialog.open || selected!==t.id;
+  const scroll=$("detail-scroll");
+  if(dialog.open && selected!==null)rememberTicketScroll();
+  const saved=ticketScrollPositions.get(t.id);
+  const previousTop=newDetail?(saved?.top ?? 0):scroll.scrollTop;
+  const follow=followLatest || (newDetail?(saved?.follow ?? true):nearBottom(scroll));
   if(newDetail){
     $("comment-form").reset();
     detailActionsSnapshot=null; historySnapshot=null;
@@ -425,8 +439,6 @@ async function openDetail(id,{background=false}={}){
   }
   const history=$("history");
   if(!same(t.history,historySnapshot)){
-  const scroll=$("detail-scroll");
-  const oldScroll=scroll.scrollTop;
   history.replaceChildren();
   for(const h of t.history){
     const article=node("article"),date=new Date(h.created_at);
@@ -434,13 +446,11 @@ async function openDetail(id,{background=false}={}){
     history.append(article);
   }
   historySnapshot=t.history;
-  if(!newDetail)scroll.scrollTop=oldScroll;
   }
   $("comment-form").hidden=t.status==="closed" || !(canManage||t.requester_id===user.id);
-  if(!dialog.open){
-    dialog.showModal();
-    $("detail-scroll").scrollTop=0;
-  }
+  if(!dialog.open)dialog.showModal();
+  scroll.scrollTop=follow?scroll.scrollHeight:previousTop;
+  rememberTicketScroll();
 }
 $("comment-form").elements.message.addEventListener("keydown",e=>{
   if(e.key!=="Enter" || e.shiftKey || e.isComposing || e.keyCode===229)return;
@@ -460,7 +470,7 @@ $("comment-form").addEventListener("submit",e=>{
     await send("/tickets/"+id+"/comments",message);
     if(token===active && selected===id && values(form).message===message.message)form.reset();
     await refresh();
-    if(token===active && selected===id && $("detail-dialog").open)await openDetail(id);
+    if(token===active && selected===id && $("detail-dialog").open)await openDetail(id,{followLatest:true});
   },"detail-error");
 });
 
