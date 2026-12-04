@@ -257,9 +257,32 @@ async function openDetail(id,{background=false}={}){
     if(sel.options.length)actions.append(sel,button("Atribuir",()=>action("/assign",{technician_id:Number(sel.value)}),"primary"));
     else actions.append(node("p","Cadastre um técnico para atribuir o chamado.","muted"));
   }
+  if(t.assignee_id && t.status!=="closed" && user.role==="admin"){
+    const sel=node("select");sel.setAttribute("aria-label","Alterar técnico responsável");
+    const placeholder=node("option","Selecionar outro técnico");placeholder.value="";sel.append(placeholder);
+    for(const u of technicians.filter(u=>u.id!==t.assignee_id)){
+      const o=node("option",u.name);o.value=String(u.id);sel.append(o);
+    }
+    if(previousChoice && Array.from(sel.options).some(o=>o.value===previousChoice))sel.value=previousChoice;
+    if(sel.options.length>1){
+      actions.append(sel,button("Trocar responsável",async()=>{
+        if(!sel.value){$("detail-error").textContent="Selecione outro técnico.";return;}
+        await action("/assignment",{technician_id:Number(sel.value)},"PATCH");
+      }));
+    }
+    actions.append(button("Remover responsável",async()=>{
+      if(window.confirm("Remover o técnico e devolver o chamado à fila de abertos?")){
+        await action("/assignment",{technician_id:null},"PATCH");
+      }
+    }));
+  }
   if(canManage){
     const transitions={in_progress:["resolved"],resolved:["closed","in_progress"]};
-    for(const s of transitions[t.status] || []) actions.append(button(labels[s],()=>action("/status",{status:s},"PATCH")));
+    const actionLabels={resolved:"Marcar como resolvido",closed:"Encerrar chamado",in_progress:"Reabrir atendimento"};
+    for(const s of transitions[t.status] || []) actions.append(button(actionLabels[s],async()=>{
+      if(s==="closed" && !window.confirm("Encerrar este chamado? O histórico será preservado."))return;
+      await action("/status",{status:s},"PATCH");
+    }));
   }
   }
   const history=$("history");
