@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101827">
+  <link rel="icon" type="image/svg+xml" href="/assets/marca-helpdesk.svg">
   <title>HelpDesk | Central de suporte</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=1.0.1">
-  <script src="/assets/app.js?v=1.0.1" defer></script>
+  <link rel="stylesheet" href="/assets/styles.css?v=1.0.2">
+  <script src="/assets/app.js?v=1.0.2" defer></script>
 </head>
 <body>
   <main id="login-screen" class="login-screen">
     <section class="login-card">
-      <div class="brand"><span class="mark">HD</span><strong>HelpDesk<span class="accent">.</span></strong></div>
-      <p class="eyebrow">CENTRAL DE SUPORTE</p>
+      <div class="brand"><img class="mark marca-icone" src="/assets/marca-helpdesk.svg" alt="" width="48" height="48"><div class="marca-texto"><strong>HELPDESK<span class="accent">.</span></strong><small>CENTRAL DE SUPORTE</small></div></div>
       <h1>Bem-vindo de volta.</h1>
       <p class="muted">Acesse sua conta para acompanhar e atender chamados.</p>
       <form method="post" id="login-form">
@@ -27,14 +27,14 @@
   </main>
   <div id="app" class="shell" hidden>
     <aside class="sidebar">
-      <div class="brand"><span class="mark">HD</span><strong>HelpDesk<span class="accent">.</span></strong></div>
+      <div class="brand"><img class="mark marca-icone" src="/assets/marca-helpdesk.svg" alt="" width="48" height="48"><div class="marca-texto"><strong>HELPDESK<span class="accent">.</span></strong><small>CENTRAL DE SUPORTE</small></div></div>
       <p class="nav-label">ESPAÇO DE TRABALHO</p>
       <nav aria-label="Menu principal">
         <button class="nav-button active" data-page="dashboard">▦ <span>Visão geral</span></button>
         <button class="nav-button" data-page="tickets">▤ <span>Chamados</span></button>
         <button class="nav-button" data-page="users" id="users-nav" hidden>♙ <span>Usuários</span></button>
       </nav>
-      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v1.0.1</small></div>
+      <div class="sidebar-bottom"><span class="online-dot"></span> Central de suporte <small>v1.0.2</small></div>
     </aside>
     <main class="workspace">
       <header class="topbar">
