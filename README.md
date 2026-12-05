@@ -1,14 +1,16 @@
 # HelpDesk System
 
+<img src="frontend/assets/marca-helpdesk.svg" width="64" alt="Marca HelpDesk">
+
 [![Tests](https://github.com/Cuca-Lereio/Helpdesk-system/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Cuca-Lereio/Helpdesk-system/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-1.0.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.2-blue)
 
 Sistema web de gestão de chamados de suporte técnico, com controle de acesso por perfil, acompanhamento do ciclo de atendimento e indicadores operacionais. A aplicação reúne uma API REST em Python e uma interface web responsiva, com persistência local em SQLite.
 
 ## Demonstração visual
 
-Referências de design ilustrativas, geradas com dados fictícios. Não são capturas do sistema em execução e podem apresentar diferenças em relação à versão atual.
+Referências de design ilustrativas de uma versão anterior, geradas com dados fictícios. Não são capturas do sistema em execução e podem apresentar diferenças em relação à versão atual.
 
 ### Visão geral
 
@@ -111,6 +113,6 @@ docs/        Documentação técnica e operacional
 
 ## Escopo
 
-Versão 1.0.1, destinada à execução local e em rede privada. O acesso remoto foi validado durante o desenvolvimento em uma rede privada, com dois usuários em dispositivos distintos. A configuração de infraestrutura e os controles operacionais devem ser avaliados para cada implantação.
+Versão 1.0.2, destinada à execução local e em rede privada. O acesso remoto foi validado durante o desenvolvimento em uma rede privada, com dois usuários em dispositivos distintos. A configuração de infraestrutura e os controles operacionais devem ser avaliados para cada implantação.
 
 Distribuído sob a [licença MIT](LICENSE).

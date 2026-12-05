@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 1.0.2
+
+- Identidade visual vetorial de atendimento aplicada à tela de login, à barra lateral e ao favicon.
+- Confirmações temporárias no canto inferior direito, sem deslocar o conteúdo.
+- Refinamentos de alinhamento da marca para telas pequenas e atualização da identificação de versão.
+- Sem alteração do banco, permissões ou fluxos de atendimento.
+
 ## 1.0.1
 
 - Refinamento da interface de detalhes do chamado: cartões de histórico, ícones por perfil, datas alinhadas e ações com ícones.

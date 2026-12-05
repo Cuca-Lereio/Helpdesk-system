@@ -49,7 +49,7 @@ function notify(message, bad=false) {
     $("notice").hidden=true;
     $("notice").textContent="";
     noticeTimer=null;
-  },bad?10000:5000);
+  },bad?10000:4000);
 }
 function resetSession() {
   ticketScrollPositions.clear();
